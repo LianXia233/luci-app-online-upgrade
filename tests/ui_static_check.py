@@ -46,7 +46,9 @@ def main() -> None:
         fail("icons.js must be loaded before app.js")
     if f'data-pkg-version="{version}"' not in tpl:
         fail("main.ut data-pkg-version does not match PKG_VERSION")
-    if "let ou_ver_fallback = '2.7.2-r1';" not in tpl:
+    rel_m = re.search(r"^PKG_RELEASE\s*:?=\s*(\S+)\s*$", makefile, re.M)
+    pkg_rel = rel_m.group(1) if rel_m else "1"
+    if f"let ou_ver_fallback = '{version}-r{pkg_rel}';" not in tpl:
         fail("main.ut ou_ver_fallback must match PKG_VERSION-PKG_RELEASE")
 
     for asset in ("icons.js", "app.js", "style.css"):

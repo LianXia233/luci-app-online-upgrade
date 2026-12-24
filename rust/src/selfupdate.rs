@@ -768,6 +768,124 @@ struct Outcome {
     plan: Option<Plan>,
 }
 
+fn safe_tag_or_file(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+}
+
+/// 从 `releases/latest` 重定向后的最终地址提取 vMAJOR.MINOR.PATCH 标签。
+fn tag_from_release_url(url: &str, repo: &str) -> Option<String> {
+    let marker = format!("{repo}/releases/tag/");
+    let pos = url.find(&marker)?;
+    let tail = &url[pos + marker.len()..];
+    let end = tail.find(['?', '#', '/']).unwrap_or(tail.len());
+    let tag = &tail[..end];
+    if safe_tag_or_file(tag) && tag_version(tag).is_some() {
+        Some(tag.to_string())
+    } else {
+        None
+    }
+}
+
+/// 解析 GitHub 非 API 页面 `releases/expanded_assets/<tag>` 中的安装包下载链接。
+/// 返回 `(文件名, 完整下载 URL)`，去重并严格限制文件名安全字符。
+fn parse_expanded_asset_urls(html: &str, repo: &str, tag: &str) -> Vec<(String, String)> {
+    let marker = format!("/{repo}/releases/download/{tag}/");
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (idx, _) in html.match_indices("href=") {
+        let rest = &html[idx + 5..];
+        let mut chars = rest.chars();
+        let Some(q) = chars.next() else { continue };
+        if q != '"' && q != '\'' {
+            continue;
+        }
+        let body = &rest[q.len_utf8()..];
+        let Some(close) = body.find(q) else { continue };
+        let href = body[..close].replace("&amp;", "&");
+        let Some(mpos) = href.find(&marker) else { continue };
+        let tail = &href[mpos + marker.len()..];
+        let end = tail.find(['?', '#']).unwrap_or(tail.len());
+        let filename = &tail[..end];
+        if !safe_tag_or_file(filename) || filename.contains('/') {
+            continue;
+        }
+        if out.iter().any(|(f, _)| f == filename) {
+            continue;
+        }
+        out.push((filename.to_string(), format!("https://github.com{marker}{filename}")));
+    }
+    out
+}
+
+/// 不走 `api.github.com` 的 Release 检查兜底：使用网页 `releases/latest` 重定向
+/// 获取最新稳定标签（GitHub 本身排除草稿与预发布），再读取 `expanded_assets`
+/// HTML 片段获取直链下载地址。产出与 REST API 同构的 JSON 数组，后续 manifest
+/// / SHA256SUMS 校验与分片下载流程完全复用。
+async fn web_fallback_releases_json(
+    client: &reqwest::Client,
+    repo: &str,
+    cfg: &Cfg,
+) -> Result<String, String> {
+    let direct_latest = format!("https://github.com/{repo}/releases/latest");
+    let mut candidates = Vec::new();
+    if !cfg.proxy.is_empty() {
+        let p = github::prefixed(&cfg.proxy, &direct_latest);
+        if p != direct_latest {
+            candidates.push(p);
+        }
+    }
+    candidates.push(direct_latest);
+
+    let mut found_tag: Option<String> = None;
+    let mut last_err = String::from("未尝试 releases/latest");
+    for u in &candidates {
+        match client.get(u).timeout(Duration::from_secs(15)).send().await {
+            Ok(resp) => {
+                let final_url = resp.url().to_string();
+                if let Some(t) = tag_from_release_url(&final_url, repo) {
+                    found_tag = Some(t);
+                    break;
+                }
+                if let Some(loc) = resp.headers().get("location").and_then(|v| v.to_str().ok()) {
+                    if let Some(t) = tag_from_release_url(loc, repo) {
+                        found_tag = Some(t);
+                        break;
+                    }
+                }
+                last_err = format!("releases/latest 返回 HTTP {}", resp.status().as_u16());
+            }
+            Err(e) => last_err = format!("请求失败: {e}"),
+        }
+    }
+    let tag = found_tag.ok_or_else(|| format!("无法从网页跳转解析最新标签（{last_err}）"))?;
+    let exp_url = format!("https://github.com/{repo}/releases/expanded_assets/{tag}");
+    let html = github::fetch_text(client, &exp_url, cfg)
+        .await
+        .ok_or_else(|| format!("无法获取 expanded_assets（tag={tag}）"))?;
+    let assets = parse_expanded_asset_urls(&html, repo, &tag);
+    if assets.is_empty() {
+        return Err(format!("expanded_assets 中未找到附件下载链接（tag={tag}）"));
+    }
+
+    let mut asset_json = Vec::new();
+    for (name, url) in &assets {
+        asset_json.push(format!(
+            "{{\"name\":\"{name}\",\"browser_download_url\":\"{url}\"}}"
+        ));
+    }
+    logline!(
+        "[plugin] 网页兜底成功: tag={tag}, 附件 {} 个（免 GitHub API 配额）",
+        assets.len()
+    );
+    Ok(format!(
+        "[{{\"tag_name\":\"{tag}\",\"draft\":false,\"prerelease\":false,\"html_url\":\"https://github.com/{repo}/releases/tag/{tag}\",\"name\":\"{tag}\",\"published_at\":\"\",\"body\":\"\",\"assets\":[{}]}}]",
+        asset_json.join(",")
+    ))
+}
+
 /// 联网检查插件最新版本。返回可直接写入状态文件的结果对象；
 /// 只有确定「有新版本且安装包可验证」时才附带更新计划。
 async fn check(client: &reqwest::Client) -> Outcome {
@@ -813,9 +931,19 @@ async fn check(client: &reqwest::Client) -> Outcome {
     let body = match github::api_fetch(client, &api, &cfg).await {
         Ok((_, b)) => b,
         Err(e) => {
-            return Outcome {
-                json: error_json(&repo, &local, &format!("获取插件 Release 失败: {e}")),
-                plan: None,
+            logline!("[plugin] GitHub API 检查不可用，自动切换网页 Release 兜底通道: {e}");
+            match web_fallback_releases_json(client, &repo, &cfg).await {
+                Ok(json_str) => json_str,
+                Err(we) => {
+                    return Outcome {
+                        json: error_json(
+                            &repo,
+                            &local,
+                            &format!("获取插件 Release 失败: {e}；网页兜底失败: {we}"),
+                        ),
+                        plan: None,
+                    };
+                }
             }
         }
     };
@@ -1818,6 +1946,33 @@ fn cfg_for_download() -> Cfg {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn web_fallback_tag_and_asset_parsers() {
+        assert_eq!(
+            tag_from_release_url("https://github.com/LianXia233/luci-app-online-upgrade/releases/tag/v2.7.3", "LianXia233/luci-app-online-upgrade").as_deref(),
+            Some("v2.7.3")
+        );
+        assert_eq!(
+            tag_from_release_url("https://github.com/LianXia233/luci-app-online-upgrade/releases/tag/v2.7.3?foo=1", "LianXia233/luci-app-online-upgrade").as_deref(),
+            Some("v2.7.3")
+        );
+        assert!(tag_from_release_url("https://github.com/LianXia233/luci-app-online-upgrade/releases", "LianXia233/luci-app-online-upgrade").is_none());
+        assert!(tag_from_release_url("https://github.com/LianXia233/luci-app-online-upgrade/releases/tag/nightly-build", "LianXia233/luci-app-online-upgrade").is_none());
+
+        let html = r#"<div class="details-content">
+            <a href="/LianXia233/luci-app-online-upgrade/releases/download/v2.7.3/luci-app-online-upgrade_2.7.3-r1_aarch64_cortex-a53.apk">apk1</a>
+            <a href="/LianXia233/luci-app-online-upgrade/releases/download/v2.7.3/luci-app-online-upgrade_2.7.3-r1_aarch64_cortex-a53.apk">dup</a>
+            <a href="/LianXia233/luci-app-online-upgrade/releases/download/v2.7.3/online-upgrade-manifest.json?x=1&amp;y=2">manifest</a>
+            <a href="/OTHER/repo/releases/download/v2.7.3/bad.apk">other repo</a>
+            <a href="/LianXia233/luci-app-online-upgrade/releases/download/v2.7.3/..%2Fevil">bad name</a>
+        </div>"#;
+        let assets = parse_expanded_asset_urls(html, "LianXia233/luci-app-online-upgrade", "v2.7.3");
+        assert_eq!(assets.len(), 2);
+        assert_eq!(assets[0].0, "luci-app-online-upgrade_2.7.3-r1_aarch64_cortex-a53.apk");
+        assert_eq!(assets[1].0, "online-upgrade-manifest.json");
+        assert!(assets[1].1.starts_with("https://github.com/LianXia233/luci-app-online-upgrade/releases/download/v2.7.3/"));
+    }
+
     #[test]
     fn asset_cache_stamp_matches_ucode_vector() {
         let meta: [(u64, u64); 5] = [(10, 1797425503), (104577, 1797425503), (117732, 1797425503), (40211, 1797425503), (60315, 1797425503)];

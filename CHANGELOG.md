@@ -2,6 +2,12 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.7.3] - 2026-12-25
+
+### Added
+- **插件自更新免 API 配额网页兜底**：实机验证发现共享出口 IP 下 `api.github.com` 匿名配额（60 次/小时）经常返回 HTTP 403 限速，导致插件“检查更新”失败。现当 REST API 请求失败（含 403 限速重试后仍失败）时，自动切换网页兜底通道：通过 `releases/latest` 的跳转地址解析最新稳定标签，再读取 `expanded_assets/<tag>` HTML 解析附件直链下载地址，随后无缝复用原有 `online-upgrade-manifest.json` / `SHA256SUMS` 严格校验与分片下载安装逻辑，全程不依赖 `api.github.com` 配额。直连失败或配置了加速代理时也会自动使用代理线路尝试。
+
+
 ## [2.7.2] - 2026-12-25
 
 ### Added
