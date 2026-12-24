@@ -2,6 +2,15 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.7.6] - 2026-12-25
+
+### Fixed
+- **残留任务锁误报“已有任务正在执行(pid ...)”**：原先 ucode `busy_pid()`、Rust `lock.rs` 与 `taskctl.rs` 只判断 `/proc/<pid>` 是否存在，遇到进程异常退出留下锁文件后 PID 被内核复用给其他无关进程（或子进程变成未回收的僵尸）时会永久误判为占用。现统一严格校验 `/proc/<pid>/comm` 必须精确为 `online-upgrade` 且进程状态非 `Z`（僵尸）/`X`（死亡）——符合的锁文件正常复用，陈旧锁由 Rust 原子回收，孤儿任务记录也能正常收敛。
+- **任务列表偶发报 `任务列表读取失败: Failed to fetch`**：
+  - `list_tasks` 改为在 rpcd ucode 内直接读取 Rust 持久化的任务 JSON（字段与 `tasks` 子命令完全同构），不再在每次 2 秒轮询时为每个页面 fork 一个完整 Rust/Tokio 进程（实机单次调用从约 0.6s 降至毫秒级）。仅在无活跃进程但存在 `running`/`paused` 孤儿任务时，按 10 秒最多一次的限流调用 Rust CLI 做完整孤儿收敛。
+  - 前端网络层把原生 `Failed to fetch` 翻译为可读中文提示并标记为瞬断错误；轮询偶发失败（切后台、Wi-Fi/隧道抖动、rpcd 重载）连续满 3 次（约 6 秒）才显示警告样式提示，恢复成功后自动清除提示。
+
+
 ## [2.7.5] - 2026-12-25
 
 ### Added

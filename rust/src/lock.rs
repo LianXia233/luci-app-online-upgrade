@@ -32,14 +32,44 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
+fn comm_is_online_upgrade(comm: &str) -> bool {
+    comm.trim() == "online-upgrade"
+}
+
+fn stat_is_active_state(stat_text: &str) -> bool {
+    // /proc/<pid>/stat 格式："<pid> (<comm>) <state> ..."，comm 本身可能含空格或括号，
+    // 因此从最后一个 ')' 之后解析状态字段；Z（僵尸）与 X（死亡）均视为已退出。
+    let Some(close) = stat_text.rfind(')') else { return false };
+    let after = stat_text[close + 1..].trim_start();
+    let mut chars = after.chars();
+    let Some(st) = chars.next() else { return false };
+    st != 'Z' && st != 'X'
+}
+
+/// 判断 PID 是否为真正活着的本插件二进制进程。
+/// 不能只看 /proc/<pid> 是否存在：进程被 kill 留下残留锁后，内核复用该 PID
+/// 给 sshd/sh 等无关进程（或进程变成未被回收的僵尸）会让陈旧锁永远无法回收。
+pub fn is_online_upgrade_pid(pid: u32) -> bool {
+    if pid == 0 || !std::path::Path::new("/proc").exists() {
+        // 非 Linux 环境保持保守行为，由调用方原有兼容逻辑处理
+        return std::path::Path::new(&format!("/proc/{pid}")).exists();
+    }
+    let base = format!("/proc/{pid}");
+    let Ok(comm) = fs::read_to_string(format!("{base}/comm")) else { return false };
+    if !comm_is_online_upgrade(&comm) {
+        return false;
+    }
+    match fs::read_to_string(format!("{base}/stat")) {
+        Ok(st) => stat_is_active_state(&st),
+        Err(_) => false,
+    }
+}
+
 fn pid_alive(pid: u32) -> bool {
-    // 仅 Linux 可用的探测；其他平台（本地开发构建）上，
-    // 为保守起见，将其他进程持有的锁视为仍然存活。
-    let path = format!("/proc/{pid}");
     if !std::path::Path::new("/proc").exists() {
         return true;
     }
-    std::path::Path::new(&path).exists()
+    is_online_upgrade_pid(pid)
 }
 
 fn read_owner() -> Option<(u32, String)> {
@@ -112,5 +142,23 @@ impl Drop for Lock {
         if mine {
             let _ = fs::remove_file(LOCK_FILE);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{comm_is_online_upgrade, is_online_upgrade_pid, stat_is_active_state};
+
+    #[test]
+    fn pid_reuse_and_zombie_detection() {
+        assert!(comm_is_online_upgrade("online-upgrade\n"));
+        assert!(!comm_is_online_upgrade("sshd\n"));
+        assert!(!comm_is_online_upgrade("procd\n"));
+        assert!(stat_is_active_state("1234 (online-upgrade) S 1 2 3"));
+        assert!(stat_is_active_state("1234 (weird ) name) R 1 2 3"));
+        assert!(!stat_is_active_state("1234 (online-upgrade) Z 1 2 3"));
+        assert!(!stat_is_active_state("1234 (online-upgrade) X 1 2 3"));
+        // 当前测试进程名带测试后缀/哈希，不是 online-upgrade；不存在的 PID 一定为 false
+        assert!(!is_online_upgrade_pid(4_294_967_000));
     }
 }

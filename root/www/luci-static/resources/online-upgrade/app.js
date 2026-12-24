@@ -24,6 +24,16 @@
 
 	var rpcId = 0;
 
+	// 浏览器原生网络错误（fetch 被中止/连接重置/服务重启断连）翻译成可读文案，
+	// 避免界面直接暴露英文 “Failed to fetch”。
+	function isNetworkFetchError(e) {
+		if (!e) return false;
+		if (e.name === 'TypeError') return true;
+		var m = String(e.message || e);
+		return m.indexOf('Failed to fetch') >= 0 || m.indexOf('Load failed') >= 0 ||
+			m.indexOf('NetworkError') >= 0;
+	}
+
 	function ubus(method, params) {
 		return fetch('/ubus/', {
 			method: 'POST',
@@ -34,6 +44,13 @@
 				params: [SID, 'luci.online-upgrade', method, params || {}],
 				id: ++rpcId
 			})
+		}).catch(function (e) {
+			if (isNetworkFetchError(e)) {
+				var ne = new Error('无法连接路由器后台（服务重启中或网络瞬断）');
+				ne.transient = true;
+				throw ne;
+			}
+			throw e;
 		}).then(function (r) {
 			if (r.status === 403 || r.status === 401)
 				throw new Error('会话已过期,请刷新页面重新登录 LuCI');
@@ -1259,6 +1276,7 @@
 	var lastTasks = [];
 	var tasksLoaded = false;
 	var tasksInFlight = false;
+	var taskFailCount = 0;
 	var taskCommandInFlight = null;
 	var taskStartInFlight = false;
 	var taskFilter = 'all';
@@ -1782,13 +1800,25 @@
 			needStatus ? ubus('get_status').catch(function () { return null; }) : Promise.resolve(null),
 			ubus('get_plugin_status').catch(function () { return null; })
 		]).then(function (rs) {
+			// 恢复成功时自动清除此前的连续读取失败提示（不影响手动操作提示）
+			if (taskFailCount >= 3) hint('task-hint', '', '');
+			taskFailCount = 0;
 			var r = rs[0];
 			var list = r && r.tasks ? r.tasks : [];
 			if (rs[1]) lastTaskStatus = rs[1];
 			renderTasks(mergeLiveSnapshots(list, lastTaskStatus, rs[2]));
 			return lastTasks;
 		}).catch(function (e) {
-			hint('task-hint', '任务列表读取失败: ' + e.message, 'err');
+			// 轮询偶发一次瞬断（切后台、Wi-Fi/隧道抖动、rpcd reload）是常态：
+			// 连续失败满 3 次（约 6 秒）才提示，网络类错误用警告样式说明正在自动重试。
+			taskFailCount++;
+			if (taskFailCount >= 3) {
+				if (e && e.transient) {
+					hint('task-hint', '任务列表暂时连不上（服务重启或网络波动），正在自动重试…', 'warn');
+				} else {
+					hint('task-hint', '任务列表读取失败: ' + (e && e.message ? e.message : '未知错误'), 'err');
+				}
+			}
 			return lastTasks;
 		}).finally(function () {
 			tasksInFlight = false;
@@ -3645,7 +3675,7 @@
 		});
 		refreshTasks();
 		taskTimer = setInterval(function () { if (!document.hidden) refreshTasks(); }, 2000);
-		document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshTasks(); });
+		document.addEventListener('visibilitychange', function () { if (!document.hidden) { taskFailCount = 0; refreshTasks(); } });
 
 		// 若已有任务在运行（例如升级途中刷新了页面），恢复对应的界面状态
 		ubus('get_status').then(function (st) {

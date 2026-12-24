@@ -575,10 +575,10 @@ fn task_alive() -> bool {
         .next()
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    if pid <= 0 {
+    if pid <= 0 || pid > u32::MAX as i64 {
         return false;
     }
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
+    crate::lock::is_online_upgrade_pid(pid as u32)
 }
 
 pub fn should_purge(tasks: &[Task]) -> bool {

@@ -14,6 +14,7 @@ const BIN = '/usr/bin/online-upgrade';
 const STATUS_FILE = '/tmp/online-upgrade-status.json';
 const PLUGIN_STATUS_FILE = '/tmp/online-upgrade-plugin-status.json';
 const LOG_FILE = '/tmp/online-upgrade.log';
+const TASKS_FILE = '/root/.online-upgrade-tasks.json';
 const BACKUP_DIR = '/root';
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -247,6 +248,22 @@ function normalize_proxy(u) {
 // 返回正在执行任务的 pid 字符串，空闲或锁文件陈旧时返回 ''。
 // 锁文件内容是 "<pid> <mode> <timestamp>" 三个字段，因此只能取首个字段比对整行
 // （曾经用 /^[0-9]+$/ 匹配整行，永远匹配失败，导致这个快速失败形同虚设）。
+// PID 存活判定必须与 plugin_pid_alive 同样严格：不仅文件存在，还要求 /proc/<pid>/comm
+// 精确为本程序名且进程状态非 Z（僵尸）/ X（死亡）。否则残留锁遇到内核 PID 复用
+// （锁里旧 PID 分给了 sshd/sh 等无关进程）或僵尸子进程时，会让用户永远收到
+// “已有任务正在执行(pid ...)”。真正的锁回收仍由 Rust lock.rs 原子执行。
+function proc_is_online_upgrade(pid) {
+	if (pid == null || pid == '' || pid == '0')
+		return false;
+	let comm = readfile('/proc/' + pid + '/comm');
+	if (comm == null || type(comm) != 'string' || trim(comm) != 'online-upgrade')
+		return false;
+	let st = readfile('/proc/' + pid + '/stat');
+	if (st != null && type(st) == 'string' && (index(st, ') Z ') >= 0 || index(st, ') X ') >= 0))
+		return false;
+	return true;
+}
+
 function busy_pid() {
 	let content = readfile('/tmp/online-upgrade.lock');
 	if (!content)
@@ -255,10 +272,57 @@ function busy_pid() {
 	if (head == null)
 		return '';
 	let pid = head[0];
-	let alive = readfile('/proc/' + pid + '/cmdline');
-	if (alive == null || type(alive) != 'string')
-		return ''; // 崩溃残留的锁文件，后端会自行回收
+	if (!proc_is_online_upgrade(pid))
+		return ''; // 崩溃残留锁 / 僵尸进程 / PID 被无关进程复用，后端启动时会自行回收
 	return pid;
+}
+
+// list_tasks 快速路径：直接读取 Rust 落盘的同一 JSON 文件（字段与 tasks 子命令输出完全同构），
+// 避免前端每 2 秒轮询时为每个标签页 fork 一个完整 Rust/Tokio 二进制（实机单次约 0.6s，
+// 多请求并发时拖慢 rpcd 并诱发浏览器 Failed to fetch）。
+// 仅在「无活跃进程但仍有 running/paused 孤儿记录」时限流（10 秒最多一次）调用 Rust CLI
+// 做完整的孤儿收敛与闪存持久化；平时纯内存过滤已完成的插件任务，绝不写闪存。
+let last_tasks_reconcile_ts = 0;
+function list_tasks_call() {
+	let pid = busy_pid();
+	let content = readfile(TASKS_FILE);
+	if (content == null)
+		return { ok: true, tasks: [] };
+	let data = null;
+	try {
+		data = json(content);
+	} catch (e) {
+		data = null;
+	}
+	if (type(data) != 'object' || type(data.tasks) != 'array')
+		return control_call('tasks');
+
+	let has_active = false;
+	for (let t in data.tasks) {
+		if (type(t) == 'object' && (t.state == 'running' || t.state == 'paused')) {
+			has_active = true;
+			break;
+		}
+	}
+
+	if (pid == '' && has_active) {
+		let now = time();
+		if (now - last_tasks_reconcile_ts >= 10) {
+			last_tasks_reconcile_ts = now;
+			return control_call('tasks');
+		}
+		return { ok: true, tasks: data.tasks };
+	}
+
+	let out = [];
+	for (let t in data.tasks) {
+		if (type(t) != 'object' || t.id == null)
+			continue;
+		if (t.kind == 'plugin' && t.state == 'done')
+			continue;
+		push(out, t);
+	}
+	return { ok: true, tasks: out };
 }
 
 const methods = {
@@ -319,7 +383,7 @@ const methods = {
 	},
 
 	list_tasks: {
-		call: function() { return control_call('tasks'); }
+		call: function() { return list_tasks_call(); }
 	},
 
 	delete_task: {
