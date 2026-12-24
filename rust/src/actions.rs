@@ -15,9 +15,23 @@ pub const MODEL: &str = "actions";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionsState {
-    NotChecked, Querying, Queued, Requested, Waiting, Pending, Building,
-    Success, Failure, Cancelled, TimedOut, Skipped, ActionRequired, Neutral,
-    Unknown, ApiFailed, RateLimited,
+    NotChecked,
+    Querying,
+    Queued,
+    Requested,
+    Waiting,
+    Pending,
+    Building,
+    Success,
+    Failure,
+    Cancelled,
+    TimedOut,
+    Skipped,
+    ActionRequired,
+    Neutral,
+    Unknown,
+    ApiFailed,
+    RateLimited,
 }
 
 impl ActionsState {
@@ -67,8 +81,12 @@ impl ActionsState {
     pub fn is_pending(self) -> bool {
         matches!(
             self,
-            ActionsState::Queued | ActionsState::Requested | ActionsState::Waiting
-                | ActionsState::Pending | ActionsState::Building | ActionsState::Querying
+            ActionsState::Queued
+                | ActionsState::Requested
+                | ActionsState::Waiting
+                | ActionsState::Pending
+                | ActionsState::Building
+                | ActionsState::Querying
         )
     }
     pub fn from_code(s: &str) -> ActionsState {
@@ -106,7 +124,10 @@ pub fn map_run(status: &str, conclusion: Option<&str>) -> (ActionsState, String)
             "in_progress" => ActionsState::Building,
             _ => ActionsState::Unknown,
         };
-        return (st, format!("任务仍在进行（status={status}），尚未产生最终结论"));
+        return (
+            st,
+            format!("任务仍在进行（status={status}），尚未产生最终结论"),
+        );
     }
     let c = conclusion.unwrap_or("").to_ascii_lowercase();
     let st = match c.as_str() {
@@ -181,7 +202,14 @@ impl WorkflowRun {
     pub fn from_json(v: &Value, workflows: &[WorkflowBrief]) -> WorkflowRun {
         let status = gs(v, "status");
         let conclusion = gs(v, "conclusion");
-        let (run_state, run_detail) = map_run(&status, if conclusion.is_empty() { None } else { Some(&conclusion) });
+        let (run_state, run_detail) = map_run(
+            &status,
+            if conclusion.is_empty() {
+                None
+            } else {
+                Some(&conclusion)
+            },
+        );
         let wid = v.get("workflow_id").and_then(|x| x.as_u64()).unwrap_or(0);
         let wf = workflows.iter().find(|w| w.id == wid);
         WorkflowRun {
@@ -217,10 +245,16 @@ impl WorkflowRun {
             ("sha".into(), Value::str(&self.sha)),
             ("event".into(), Value::str(&self.event)),
             ("created_at".into(), Value::str(&self.created_at)),
-            ("created_at_local".into(), Value::str(&crate::github::utc_to_local(&self.created_at))),
+            (
+                "created_at_local".into(),
+                Value::str(&crate::github::utc_to_local(&self.created_at)),
+            ),
             ("started_at".into(), Value::str(&self.started_at)),
             ("completed_at".into(), Value::str(&self.completed_at)),
-            ("completed_at_local".into(), Value::str(&crate::github::utc_to_local(&self.completed_at))),
+            (
+                "completed_at_local".into(),
+                Value::str(&crate::github::utc_to_local(&self.completed_at)),
+            ),
             ("updated_at".into(), Value::str(&self.updated_at)),
             ("status".into(), Value::str(&self.status)),
             ("conclusion".into(), Value::str(&self.conclusion)),
@@ -343,7 +377,10 @@ impl ActionsModel {
                 Value::Arr(self.runs.iter().map(|r| r.to_json()).collect()),
             ),
             ("run_count".into(), Value::num(self.runs.len() as u64)),
-            ("workflow_count".into(), Value::num(self.workflows.len() as u64)),
+            (
+                "workflow_count".into(),
+                Value::num(self.workflows.len() as u64),
+            ),
             (
                 "latest_build".into(),
                 match self.runs.first() {
@@ -352,7 +389,14 @@ impl ActionsModel {
                 },
             ),
         ];
-        model::frame(MODEL, self.state.code(), &self.label, data, &self.meta, self.ttl)
+        model::frame(
+            MODEL,
+            self.state.code(),
+            &self.label,
+            data,
+            &self.meta,
+            self.ttl,
+        )
     }
 
     /// 独立刷新：只写 ACTIONS_FILE。失败时保留上次成功的业务状态，
@@ -387,7 +431,11 @@ impl ActionsModel {
             }
             Err(e) => {
                 crate::logline!("[actions] 查询失败: {} ({})", e.code(), e.user_message());
-                let status = if e.is_rate_limited() { "rate_limited" } else { "error" };
+                let status = if e.is_rate_limited() {
+                    "rate_limited"
+                } else {
+                    "error"
+                };
                 let mut env = cache::preserve_on_failure(ACTIONS_FILE, status, &e.user_message());
                 let meta = ApiMeta::from_error(&e, &env);
                 env.payload = model::replace_api(env.payload.clone(), &meta);
@@ -461,8 +509,16 @@ impl ActionsModel {
                 format!(
                     "最近一次构建 [{}]（{} / {}）：{}",
                     first.workflow_name,
-                    if first.branch.is_empty() { "未知分支" } else { &first.branch },
-                    if first.sha.is_empty() { "未知提交" } else { &first.sha[..first.sha.len().min(7)] },
+                    if first.branch.is_empty() {
+                        "未知分支"
+                    } else {
+                        &first.branch
+                    },
+                    if first.sha.is_empty() {
+                        "未知提交"
+                    } else {
+                        &first.sha[..first.sha.len().min(7)]
+                    },
                     first.run_state.label()
                 ),
             )
@@ -505,7 +561,11 @@ trait IfEmpty {
 }
 impl IfEmpty for String {
     fn if_empty(self, fallback: &str) -> String {
-        if self.is_empty() { fallback.to_string() } else { self }
+        if self.is_empty() {
+            fallback.to_string()
+        } else {
+            self
+        }
     }
 }
 
@@ -551,8 +611,13 @@ mod tests {
 
     #[test]
     fn pending_states_do_not_mean_failure() {
-        for s in [ActionsState::Queued, ActionsState::Requested, ActionsState::Waiting,
-                  ActionsState::Pending, ActionsState::Building] {
+        for s in [
+            ActionsState::Queued,
+            ActionsState::Requested,
+            ActionsState::Waiting,
+            ActionsState::Pending,
+            ActionsState::Building,
+        ] {
             assert!(s.is_pending());
             assert_ne!(s, ActionsState::Failure);
         }
@@ -566,13 +631,20 @@ mod tests {
         m.state = ActionsState::Building;
         m.label = ActionsState::Building.label().into();
         m.runs.push(WorkflowRun {
-            run_id: 42, run_number: 7, workflow_id: 9,
-            workflow_name: "build".into(), workflow_path: ".github/workflows/b.yml".into(),
-            branch: "main".into(), sha: "abcdef1234567".into(), event: "push".into(),
+            run_id: 42,
+            run_number: 7,
+            workflow_id: 9,
+            workflow_name: "build".into(),
+            workflow_path: ".github/workflows/b.yml".into(),
+            branch: "main".into(),
+            sha: "abcdef1234567".into(),
+            event: "push".into(),
             created_at: "2026-11-13T01:00:00Z".into(),
             started_at: "2026-11-13T01:00:00Z".into(),
-            completed_at: String::new(), updated_at: "2026-11-13T01:05:00Z".into(),
-            status: "in_progress".into(), conclusion: String::new(),
+            completed_at: String::new(),
+            updated_at: "2026-11-13T01:05:00Z".into(),
+            status: "in_progress".into(),
+            conclusion: String::new(),
             html_url: "https://github.com/o/r/actions/runs/42".into(),
             artifacts_url: String::new(),
             run_state: ActionsState::Building,
@@ -583,14 +655,26 @@ mod tests {
         assert_eq!(j.get("state").and_then(|x| x.as_str()), Some("building"));
         let runs = j.get("runs").and_then(|x| x.as_arr()).unwrap();
         assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].get("state").and_then(|x| x.as_str()), Some("building"));
-        assert_eq!(j.get("schema_version").and_then(|x| x.as_u64()), Some(SCHEMA_VERSION));
+        assert_eq!(
+            runs[0].get("state").and_then(|x| x.as_str()),
+            Some("building")
+        );
+        assert_eq!(
+            j.get("schema_version").and_then(|x| x.as_u64()),
+            Some(SCHEMA_VERSION)
+        );
     }
 
     #[test]
     fn actions_success_does_not_claim_firmware_exists() {
         let j = ActionsModel::not_checked("o/r").to_json();
-        assert!(j.get("has_firmware").is_none(), "Actions 模型不得声明固件可用性");
-        assert!(j.get("compatibility").is_none(), "Actions 模型不得含兼容性结论");
+        assert!(
+            j.get("has_firmware").is_none(),
+            "Actions 模型不得声明固件可用性"
+        );
+        assert!(
+            j.get("compatibility").is_none(),
+            "Actions 模型不得含兼容性结论"
+        );
     }
 }

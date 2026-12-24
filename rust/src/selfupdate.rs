@@ -18,13 +18,16 @@ use crate::compat::DeviceProfile;
 use crate::downloader::{self, DownloadOptions, Progress};
 use crate::github::{self, Cfg};
 use crate::json::{parse, Value};
-use crate::taskctl::{DownloadControl, Task, TaskStore, KIND_PLUGIN, ST_DONE, ST_FAILED};
+use crate::taskctl::{
+    DownloadControl, Task, TaskStore, KIND_PLUGIN, ST_ABORTED, ST_DONE, ST_FAILED, ST_PAUSED,
+    ST_RUNNING,
+};
 use crate::{logline, uci};
 use regex::Regex;
 use std::fs;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// 外部命令（apk / opkg）的默认等待上限。
@@ -356,6 +359,18 @@ fn local_json(local: &LocalInfo) -> Value {
 }
 
 fn write_status(state: &str, pct: u32, msg: &str, error: Option<&str>, result: Option<Value>) {
+    write_status_extra(state, pct, msg, error, result, false, Vec::new());
+}
+
+fn write_status_extra(
+    state: &str,
+    pct: u32,
+    msg: &str,
+    error: Option<&str>,
+    result: Option<Value>,
+    interrupted: bool,
+    extra: Vec<(String, Value)>,
+) {
     let mut pairs = vec![
         ("state".into(), Value::str(state)),
         ("pct".into(), Value::num(pct as u64)),
@@ -370,6 +385,14 @@ fn write_status(state: &str, pct: u32, msg: &str, error: Option<&str>, result: O
         ("ts".into(), Value::num(now_ts())),
         ("pid".into(), Value::num(std::process::id() as u64)),
     ];
+    if interrupted {
+        pairs.push(("interrupted".into(), Value::Bool(true)));
+    }
+    for (k, v) in extra {
+        if !pairs.iter().any(|(existing, _)| existing == &k) {
+            pairs.push((k, v));
+        }
+    }
     if let Some(r) = result {
         pairs.push(("result".into(), r));
     }
@@ -402,8 +425,8 @@ fn plugin_task_finish(id: &str, state: &str, reason: &str, done: u64, speed: u64
 /// `/root/.online-upgrade-tasks.json`，通过 `kind=plugin` 区分。
 fn create_plugin_task(plan: &Plan) -> String {
     let mut store = TaskStore::open();
-    let mut t = Task::new(&plan.asset.file, &plan.asset_url, plan.asset.size)
-        .with_kind(KIND_PLUGIN);
+    let mut t =
+        Task::new(&plan.asset.file, &plan.asset_url, plan.asset.size).with_kind(KIND_PLUGIN);
     t.reason = format!("插件更新 {} → v{}", plan.local.display, plan.latest);
     let id = t.id.clone();
     store.upsert(t);
@@ -433,7 +456,10 @@ pub fn info() -> Value {
             local.display
         )
     } else {
-        format!("将使用 {manager} 安装与 {} 架构匹配的插件包", device.pkg_arch)
+        format!(
+            "将使用 {manager} 安装与 {} 架构匹配的插件包",
+            device.pkg_arch
+        )
     };
     Value::Obj(vec![
         ("ok".into(), Value::Bool(true)),
@@ -442,7 +468,10 @@ pub fn info() -> Value {
         ("manager".into(), Value::str(manager)),
         ("pkg_arch".into(), Value::str(&device.pkg_arch)),
         ("arch".into(), Value::str(&device.arch)),
-        ("arch_family".into(), Value::str(device.arch_family().label())),
+        (
+            "arch_family".into(),
+            Value::str(device.arch_family().label()),
+        ),
         ("supported".into(), Value::Bool(supported)),
         ("reason".into(), Value::str(&reason)),
         ("cache_version".into(), Value::str(&cache_version)),
@@ -540,10 +569,7 @@ fn select_asset(
     manager: &str,
     device: &DeviceProfile,
 ) -> Result<(ManifestAsset, String), String> {
-    let pool: Vec<&ManifestAsset> = assets
-        .iter()
-        .filter(|a| asset_usable(a, manager))
-        .collect();
+    let pool: Vec<&ManifestAsset> = assets.iter().filter(|a| asset_usable(a, manager)).collect();
     if pool.is_empty() {
         return Err(format!(
             "清单中没有适用于 {manager} 的安装包（本机架构 {}）",
@@ -640,9 +666,7 @@ fn parse_manifest(text: &str, latest: &Semver, tag: &str) -> Result<Vec<Manifest
         if asset.file.is_empty() {
             return Err("manifest 条目缺少 file".into());
         }
-        if asset.sha256.len() != 64
-            || !asset.sha256.chars().all(|c| c.is_ascii_hexdigit())
-        {
+        if asset.sha256.len() != 64 || !asset.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(format!("manifest 条目 {} 缺少合法 SHA256", asset.file));
         }
         out.push(asset);
@@ -769,9 +793,9 @@ async fn check(client: &reqwest::Client) -> Outcome {
                     &repo,
                     &local,
                     &format!(
-                        "无法识别本机插件版本（当前标记 {}），已停止自动更新；请用 {manager} 手动安装",
-                        local.display
-                    ),
+                    "无法识别本机插件版本（当前标记 {}），已停止自动更新；请用 {manager} 手动安装",
+                    local.display
+                ),
                 ),
                 plan: None,
             }
@@ -853,7 +877,10 @@ async fn check(client: &reqwest::Client) -> Outcome {
             ("version".into(), Value::str(&latest.to_string())),
             ("tag".into(), Value::str(&tag_name)),
             ("name".into(), Value::str(&rel_name)),
-            ("published_at".into(), Value::str(&github::utc_to_local(&published))),
+            (
+                "published_at".into(),
+                Value::str(&github::utc_to_local(&published)),
+            ),
             ("release_url".into(), Value::str(&release_url)),
             ("notes".into(), Value::str(&notes)),
             (
@@ -1008,7 +1035,14 @@ async fn check(client: &reqwest::Client) -> Outcome {
                 ),
                 ("sha256".into(), Value::str(&asset.sha256)),
                 ("url".into(), Value::str(&asset_url)),
-                ("source".into(), Value::str(if manifest_used { "manifest" } else { "sha256sums" })),
+                (
+                    "source".into(),
+                    Value::str(if manifest_used {
+                        "manifest"
+                    } else {
+                        "sha256sums"
+                    }),
+                ),
             ]),
         ),
         ("reason".into(), Value::str(&reason)),
@@ -1039,99 +1073,241 @@ async fn check(client: &reqwest::Client) -> Outcome {
     }
 }
 
-fn states_string(states: &[u8]) -> String {
-    states
-        .iter()
-        .map(|&s| if s == 2 { 'D' } else if s == 1 { 'R' } else { 'P' })
-        .collect()
+fn plugin_history_due(now: u64, last: u64) -> bool {
+    last == 0 || now.saturating_sub(last) >= 5
 }
 
-/// 插件包下载：复用固件下载器的分块/worker/慢速保护，
-/// 并把分块状态实时写入任务记录。
+fn apply_plugin_progress(t: &mut Task, p: &Progress, total: u64, paused: bool) {
+    t.done = p.done;
+    t.total = total;
+    t.speed_bps = if paused { 0 } else { p.speed_bps };
+    t.workers = p.workers as u64;
+    t.segments = p.segments as u64;
+    t.chunk_size = p.chunk_size;
+    t.chunks_total = p.chunks_total as u64;
+    t.chunks_done = p.chunks_done as u64;
+    t.chunks_running = if paused { 0 } else { p.chunks_running as u64 };
+    t.chunk_states = p
+        .states
+        .iter()
+        .map(|&s| {
+            if s == 2 {
+                'D'
+            } else if s == 1 && !paused {
+                'R'
+            } else {
+                'P'
+            }
+        })
+        .collect();
+}
+
+fn plugin_progress_extra(p: &Progress, total: u64, paused: bool) -> Vec<(String, Value)> {
+    let states: String = p
+        .states
+        .iter()
+        .map(|&s| {
+            if s == 2 {
+                'D'
+            } else if s == 1 && !paused {
+                'R'
+            } else {
+                'P'
+            }
+        })
+        .collect();
+    vec![
+        ("done".into(), Value::num(p.done)),
+        ("total".into(), Value::num(total)),
+        (
+            "speed_bps".into(),
+            Value::num(if paused { 0 } else { p.speed_bps }),
+        ),
+        ("workers".into(), Value::num(p.workers as u64)),
+        ("segments".into(), Value::num(p.segments as u64)),
+        ("chunk_size".into(), Value::num(p.chunk_size)),
+        ("chunks_total".into(), Value::num(p.chunks_total as u64)),
+        ("chunks_done".into(), Value::num(p.chunks_done as u64)),
+        (
+            "chunks_running".into(),
+            Value::num(if paused { 0 } else { p.chunks_running as u64 }),
+        ),
+        ("chunk_states".into(), Value::str(&states)),
+    ]
+}
+
+struct OneDownloadFailure {
+    error: downloader::DownloadError,
+    done: u64,
+}
+
+/// 插件包下载：与固件共用分段、块内续传、平滑速度与跨线路校验器复用。
 async fn download_one(
     client: &reqwest::Client,
     url: &str,
+    source_key: &str,
     out: &str,
     task_id: &str,
-) -> Result<downloader::Downloaded, String> {
-    let control = DownloadControl::start().map_err(|e| format!("初始化下载控制失败: {e}"))?;
-    let started = now_ts();
+) -> Result<downloader::Downloaded, OneDownloadFailure> {
+    let control = DownloadControl::start().map_err(|e| OneDownloadFailure {
+        error: downloader::DownloadError::Other(format!("初始化下载控制失败: {e}")),
+        done: 0,
+    })?;
     let last_persist = Arc::new(AtomicU64::new(0));
+    let last_done = Arc::new(AtomicU64::new(0));
+    let latest_p: Arc<Mutex<Option<Progress>>> = Arc::new(Mutex::new(None));
     let tid = task_id.to_string();
+
+    let lp = Arc::clone(&last_persist);
+    let ld = Arc::clone(&last_done);
+    let latest_cb = Arc::clone(&latest_p);
     let report: downloader::ProgressFn = Arc::new(move |p: Progress| {
+        ld.store(p.done, Ordering::Relaxed);
+        if let Ok(mut slot) = latest_cb.lock() {
+            *slot = Some(p.clone());
+        }
         let total = p.total.max(p.done);
         let pct = if total > 0 {
             20 + ((p.done.min(total) * 55) / total) as u32
         } else {
             40
         };
-        write_status(
+        let mut extra = plugin_progress_extra(&p, total, false);
+        extra.push(("task_id".into(), Value::str(&tid)));
+        write_status_extra(
             "downloading",
             pct,
-            &format!(
-                "正在下载插件安装包 {} / {} · 线程 {}/{} · 分块 {}/{}",
-                github::human_size(p.done),
-                if total > 0 {
-                    github::human_size(total)
-                } else {
-                    "未知".into()
-                },
-                p.chunks_running.max(p.segments.min(p.workers)),
-                p.workers,
-                p.chunks_done,
-                p.chunks_total
-            ),
+            "正在下载插件安装包",
             None,
             None,
+            false,
+            extra,
         );
         let now = now_ts();
-        if now.saturating_sub(last_persist.load(Ordering::Relaxed)) >= 1 {
-            last_persist.store(now, Ordering::Relaxed);
-            let speed = if now > started {
-                p.done / (now - started).max(1)
-            } else {
-                0
-            };
-            let states = states_string(&p.states);
+        if plugin_history_due(now, lp.load(Ordering::Relaxed)) {
+            lp.store(now, Ordering::Relaxed);
             plugin_task_update(&tid, |t| {
-                t.done = p.done;
-                t.total = total;
-                t.speed_bps = speed;
-                t.workers = p.workers as u64;
-                t.segments = p.segments as u64;
-                t.chunk_size = p.chunk_size;
-                t.chunks_total = p.chunks_total as u64;
-                t.chunks_done = p.chunks_done as u64;
-                t.chunks_running = p.chunks_running as u64;
-                t.chunk_states = states;
-                t.reason = "正在下载插件安装包".into();
+                apply_plugin_progress(t, &p, total, false);
+                if t.state != ST_PAUSED {
+                    t.state = ST_RUNNING.into();
+                    t.reason = "正在下载插件安装包".into();
+                }
             });
         }
     });
-    let downloaded = downloader::download_with(
+
+    // 暂停/恢复即时同步任务状态与 tmpfs 状态，不依赖每 5 秒的历史落盘节拍。
+    let pause_watcher = tokio::spawn({
+        let mut rx = control.rx();
+        let latest_p = Arc::clone(&latest_p);
+        let tid = task_id.to_string();
+        async move {
+            let mut last_state = String::new();
+            loop {
+                let cur = { rx.borrow_and_update().clone() };
+                if matches!(cur, crate::taskctl::RunState::Stopped(_)) {
+                    break;
+                }
+                let paused = matches!(cur, crate::taskctl::RunState::Paused);
+                let label = if paused { "paused" } else { "running" };
+                if label != last_state {
+                    last_state = label.to_string();
+                    let snap = latest_p.lock().ok().and_then(|s| s.clone());
+                    if let Some(p) = snap {
+                        let total = p.total.max(p.done);
+                        let pct = if total > 0 {
+                            20 + ((p.done.min(total) * 55) / total) as u32
+                        } else {
+                            40
+                        };
+                        plugin_task_update(&tid, |t| {
+                            apply_plugin_progress(t, &p, total, paused);
+                            t.state = if paused { ST_PAUSED } else { ST_RUNNING }.into();
+                            t.reason = if paused {
+                                "插件下载已暂停，断点已保存"
+                            } else {
+                                "正在下载插件安装包"
+                            }
+                            .into();
+                        });
+                        let mut extra = plugin_progress_extra(&p, total, paused);
+                        extra.push(("task_id".into(), Value::str(&tid)));
+                        write_status_extra(
+                            if paused { "paused" } else { "downloading" },
+                            pct,
+                            if paused {
+                                "插件下载已暂停，断点已保存"
+                            } else {
+                                "正在下载插件安装包"
+                            },
+                            None,
+                            None,
+                            false,
+                            extra,
+                        );
+                    } else if paused {
+                        plugin_task_update(&tid, |t| {
+                            t.state = ST_PAUSED.into();
+                            t.speed_bps = 0;
+                        });
+                        write_status("paused", 20, "插件下载已暂停，断点已保存", None, None);
+                    }
+                }
+                if rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    let res = downloader::download_with(
         client,
         url,
         out,
         report,
         &control,
-        DownloadOptions { force_split: true },
+        DownloadOptions {
+            force_split: true,
+            source_key: source_key.to_string(),
+        },
     )
-    .await
-    .map_err(|e| e.message().to_string())?;
-    plugin_task_update(task_id, |t| {
-        t.done = downloaded.total;
-        t.total = downloaded.total;
-        t.speed_bps = 0;
-        t.workers = downloaded.workers as u64;
-        t.segments = downloaded.segments as u64;
-        t.chunk_size = downloaded.chunk_size;
-        t.chunks_total = downloaded.chunks_total as u64;
-        t.chunks_done = downloaded.chunks_total as u64;
-        t.chunks_running = 0;
-        t.chunk_states = "D".repeat(downloaded.chunks_total);
-        t.reason = "下载完成，正在校验 SHA256".into();
-    });
-    Ok(downloaded)
+    .await;
+    pause_watcher.abort();
+
+    match res {
+        Ok(downloaded) => {
+            last_done.store(downloaded.total, Ordering::Relaxed);
+            plugin_task_update(task_id, |t| {
+                t.done = downloaded.total;
+                t.total = downloaded.total;
+                t.speed_bps = 0;
+                t.workers = downloaded.workers as u64;
+                t.segments = downloaded.segments as u64;
+                t.chunk_size = downloaded.chunk_size;
+                t.chunks_total = downloaded.chunks_total as u64;
+                t.chunks_done = downloaded.chunks_total as u64;
+                t.chunks_running = 0;
+                t.chunk_states = "D".repeat(downloaded.chunks_total);
+                t.reason = "下载完成，正在校验 SHA256".into();
+            });
+            Ok(downloaded)
+        }
+        Err(error) => {
+            let snap = latest_p.lock().ok().and_then(|s| s.clone());
+            let done = snap
+                .as_ref()
+                .map(|p| p.done)
+                .unwrap_or_else(|| last_done.load(Ordering::Relaxed));
+            if let Some(p) = snap {
+                let total = p.total.max(p.done);
+                plugin_task_update(task_id, |t| {
+                    apply_plugin_progress(t, &p, total, true);
+                    t.reason = error.message();
+                });
+            }
+            Err(OneDownloadFailure { error, done })
+        }
+    }
 }
 
 fn looks_like_package(path: &str, _file: &str) -> bool {
@@ -1248,13 +1424,7 @@ pub async fn run_update() -> i32 {
         if state == "up_to_date" {
             // 竞态下用户可能在检查后再次点击更新；这不是失败，
             // 应回到“已是最新”而不是留下“更新失败”的错误标识。
-            write_status(
-                "checked",
-                100,
-                "插件已是最新版本",
-                None,
-                Some(outcome.json),
-            );
+            write_status("checked", 100, "插件已是最新版本", None, Some(outcome.json));
             return 0;
         }
         let err = outcome
@@ -1294,7 +1464,18 @@ pub async fn run_update() -> i32 {
     );
 
     let tmp_pkg = tmp_pkg_path(&plan.asset.file);
-    let _ = fs::remove_file(format!("{tmp_pkg}.parts.json"));
+    // 保留当前格式的安装包断点供续传；只清理旧格式遗留包，避免误删当前断点。
+    for other in [
+        "/tmp/online-upgrade-plugin.apk",
+        "/tmp/online-upgrade-plugin.ipk",
+        "/tmp/online-upgrade.apk",
+        "/tmp/online-upgrade.ipk",
+    ] {
+        if other != tmp_pkg {
+            let _ = fs::remove_file(other);
+            let _ = fs::remove_file(format!("{other}.parts.json"));
+        }
+    }
     let mut urls: Vec<String> = vec![plan.asset_url.clone()];
     if !plan.asset_api_url.is_empty() {
         urls.push(plan.asset_api_url.clone());
@@ -1304,7 +1485,8 @@ pub async fn run_update() -> i32 {
     let mut downloaded = false;
     let mut downloaded_bytes = 0u64;
     let mut downloaded_sha = String::new();
-    for url in &urls {
+    let mut terminal_stop: Option<String> = None;
+    'route_loop: for url in &urls {
         // 有加速代理时优先代理，代理失败或内容校验不通过再回退直连。
         let mut candidates: Vec<(String, &str)> = Vec::new();
         if !cfg.proxy.is_empty() {
@@ -1318,7 +1500,7 @@ pub async fn run_update() -> i32 {
         }
         for (candidate, route) in candidates {
             logline!("[plugin] 下载线路: {route} {candidate}");
-            match download_one(&client, &candidate, &tmp_pkg, &task_id).await {
+            match download_one(&client, &candidate, url, &tmp_pkg, &task_id).await {
                 Ok(d) => {
                     let size_ok = d.total <= MAX_PKG_BYTES
                         && (plan.asset.size == 0 || d.total == plan.asset.size);
@@ -1341,9 +1523,13 @@ pub async fn run_update() -> i32 {
                     let _ = fs::remove_file(format!("{tmp_pkg}.parts.json"));
                 }
                 Err(e) => {
-                    last_err = format!("{route}: {e}");
-                    let _ = fs::remove_file(&tmp_pkg);
-                    let _ = fs::remove_file(format!("{tmp_pkg}.parts.json"));
+                    downloaded_bytes = e.done;
+                    last_err = format!("{route}: {}", e.error.message());
+                    if !e.error.is_route_failure() {
+                        terminal_stop = Some(last_err.clone());
+                        break 'route_loop;
+                    }
+                    // 线路级失败不清除 sidecar：下一线路会通过强 ETag / Last-Modified 判定是否可续传。
                 }
             }
         }
@@ -1351,9 +1537,28 @@ pub async fn run_update() -> i32 {
             break;
         }
     }
+    if let Some(stop_msg) = terminal_stop {
+        let msg = if stop_msg.contains("断点") {
+            stop_msg
+        } else {
+            format!("{stop_msg}（断点已保留，重新发起更新将自动续传）")
+        };
+        plugin_task_finish(&task_id, ST_ABORTED, &msg, downloaded_bytes, 0);
+        write_status_extra(
+            "failed",
+            100,
+            "下载已停止，断点已保留",
+            Some(&msg),
+            None,
+            true,
+            vec![("partial_kept".into(), Value::Bool(true))],
+        );
+        logline!("[plugin] {msg}");
+        return 1;
+    }
     if !downloaded {
-        let msg = format!("插件安装包下载失败: {last_err}");
-        plugin_task_finish(&task_id, ST_FAILED, &msg, 0, 0);
+        let msg = format!("插件安装包下载失败: {last_err}（断点已保留，可重试续传）");
+        plugin_task_finish(&task_id, ST_FAILED, &msg, downloaded_bytes, 0);
         write_status("failed", 100, "下载失败", Some(&msg), None);
         return 1;
     }
@@ -1379,6 +1584,7 @@ pub async fn run_update() -> i32 {
             plan.asset.sha256, actual
         );
         let _ = fs::remove_file(&tmp_pkg);
+        let _ = fs::remove_file(format!("{tmp_pkg}.parts.json"));
         plugin_task_finish(&task_id, ST_FAILED, &msg, downloaded_bytes, 0);
         write_status("failed", 100, "校验失败", Some(&msg), None);
         return 1;
@@ -1386,6 +1592,7 @@ pub async fn run_update() -> i32 {
     if !looks_like_package(&tmp_pkg, &plan.asset.file) {
         let msg = "下载文件不是有效的 apk/ipk 压缩包，已拒绝安装".to_string();
         let _ = fs::remove_file(&tmp_pkg);
+        let _ = fs::remove_file(format!("{tmp_pkg}.parts.json"));
         plugin_task_finish(&task_id, ST_FAILED, &msg, downloaded_bytes, 0);
         write_status("failed", 100, "校验失败", Some(&msg), None);
         return 1;
@@ -1447,10 +1654,7 @@ pub async fn run_update() -> i32 {
         ("asset".into(), Value::str(&plan.asset.file)),
         ("sha256".into(), Value::str(&actual)),
         ("manager".into(), Value::str(manager)),
-        (
-            "manifest_used".into(),
-            Value::Bool(plan.manifest_used),
-        ),
+        ("manifest_used".into(), Value::Bool(plan.manifest_used)),
         ("installed_version".into(), Value::str(&after.display)),
         (
             "cache_version".into(),
@@ -1534,7 +1738,14 @@ mod tests {
                 patch: 0
             })
         );
-        assert_eq!(tag_version("v2.5.0"), Some(Semver { major: 2, minor: 5, patch: 0 }));
+        assert_eq!(
+            tag_version("v2.5.0"),
+            Some(Semver {
+                major: 2,
+                minor: 5,
+                patch: 0
+            })
+        );
     }
 
     #[test]
@@ -1547,7 +1758,14 @@ mod tests {
             split_pkg_release("2.5.0"),
             ("2.5.0".to_string(), String::new())
         );
-        assert_eq!(parse_semver("2.5.0-r1"), Some(Semver { major: 2, minor: 5, patch: 0 }));
+        assert_eq!(
+            parse_semver("2.5.0-r1"),
+            Some(Semver {
+                major: 2,
+                minor: 5,
+                patch: 0
+            })
+        );
     }
 
     #[test]
@@ -1555,5 +1773,12 @@ mod tests {
         assert_eq!(arch_family("aarch64_cortex-a53"), "aarch64");
         assert_eq!(arch_family("x86_64"), "x86_64");
         assert_eq!(arch_family("mipsel_24kc"), "mips");
+    }
+
+    #[test]
+    fn plugin_history_persists_at_most_every_five_seconds() {
+        assert!(plugin_history_due(10, 0));
+        assert!(!plugin_history_due(14, 10));
+        assert!(plugin_history_due(15, 10));
     }
 }

@@ -1,170 +1,74 @@
 {% include('header') %}
 
 <!-- luci-app-online-upgrade v2 —— 现代纯白视觉风格 -->
-<link rel="stylesheet" href="{{ resource }}/online-upgrade/style.css?v=2.6.17">
+<link rel="stylesheet" href="{{ resource }}/online-upgrade/style.css?v=2.7.0">
 
 <div class="cbi-map ou-container">
 	<!-- 顶部主视觉横幅：定制矢量插画 -->
-	<div class="ou-hero-card">
-		<div class="ou-hero-content">
-			<div class="ou-hero-tags">
-				<span class="ou-hero-pill brand">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-hero-pill-icon"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
-					ImmortalWrt / OpenWrt
-				</span>
-				<span class="ou-hero-pill version">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-hero-pill-icon"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-					v2 极速在线升级
-				</span>
-			</div>
-			<h1 class="ou-hero-title">固件在线升级</h1>
-			<p class="ou-hero-desc">
-				基于 Tokio 多线程分段加速下载内核，智能匹配 GitHub Releases 固件，支持配置自动无损保留、Range 分块断点续传与全量配置快照灾备。
-			</p>
-			<div class="ou-hero-features">
-				<div class="ou-feature-item">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-					<span>多线程分段加速</span>
-				</div>
-				<div class="ou-feature-item">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-					<span>配置自动无损保留</span>
-				</div>
-				<div class="ou-feature-item">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-					<span>全量快照本地灾备</span>
-				</div>
-			</div>
+	<div class="ou-hero-card" id="ou-hero-card">
+	<div class="ou-hero-content">
+		<div class="ou-hero-topline">
+			<span class="ou-hero-pill brand"><span class="ou-icon-slot" data-ou-icon="server"></span><span>Online Upgrade</span></span>
+			<span class="ou-hero-state-pill" id="hero-state-pill"><span class="ou-dot ok"></span><span class="ou-pill-text">系统就绪</span></span>
 		</div>
+		<h1 class="ou-hero-title">固件在线升级</h1>
+		<p class="ou-hero-desc">多连接断点续传 · SHA-256 校验 · 配置无损保留</p>
+	</div>
+	<div class="ou-hero-visual" id="hero-telemetry" role="img" aria-label="实时传输拓扑"></div>
+</div>
 
-		<!-- 定制科技感矢量 SVG 插画 -->
-		<div class="ou-hero-visual" aria-hidden="true">
-			<svg class="ou-hero-svg" viewBox="0 0 460 170" fill="none" xmlns="http://www.w3.org/2000/svg">
-				<defs>
-					<linearGradient id="heroCardGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-						<stop offset="0%" stop-color="#ffffff"/>
-						<stop offset="100%" stop-color="#f8fafc"/>
-					</linearGradient>
-					<linearGradient id="heroBlueGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-						<stop offset="0%" stop-color="#3b82f6"/>
-						<stop offset="100%" stop-color="#1d4ed8"/>
-					</linearGradient>
-					<linearGradient id="heroCyanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-						<stop offset="0%" stop-color="#06b6d4"/>
-						<stop offset="100%" stop-color="#3b82f6"/>
-					</linearGradient>
-					<linearGradient id="heroEmeraldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-						<stop offset="0%" stop-color="#10b981"/>
-						<stop offset="100%" stop-color="#059669"/>
-					</linearGradient>
-					<linearGradient id="heroLineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-						<stop offset="0%" stop-color="#93c5fd" stop-opacity="0.1"/>
-						<stop offset="50%" stop-color="#3b82f6" stop-opacity="0.8"/>
-						<stop offset="100%" stop-color="#93c5fd" stop-opacity="0.1"/>
-					</linearGradient>
-					<filter id="heroDrop" x="-10%" y="-10%" width="120%" height="130%" filterUnits="userSpaceOnUse">
-						<feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.06"/>
-					</filter>
-				</defs>
-
-				<!-- 背景电路网格 -->
-				<g opacity="0.5">
-					<line x1="40" y1="85" x2="420" y2="85" stroke="#e2e8f0" stroke-width="1.5" stroke-dasharray="6 6"/>
-					<line x1="90" y1="30" x2="90" y2="140" stroke="#e2e8f0" stroke-width="1"/>
-					<line x1="230" y1="20" x2="230" y2="150" stroke="#e2e8f0" stroke-width="1"/>
-					<line x1="380" y1="30" x2="380" y2="140" stroke="#e2e8f0" stroke-width="1"/>
-					<circle cx="90" cy="85" r="4" fill="#cbd5e1"/>
-					<circle cx="230" cy="85" r="4" fill="#93c5fd"/>
-					<circle cx="380" cy="85" r="4" fill="#cbd5e1"/>
-				</g>
-
-				<!-- 动态连接路径 -->
-				<path d="M 120 70 C 180 30, 240 30, 290 75" stroke="url(#heroLineGrad)" stroke-width="2.5" fill="none" stroke-linecap="round"/>
-				<path d="M 140 100 C 190 135, 250 130, 300 95" stroke="url(#heroCyanGrad)" stroke-width="2" stroke-dasharray="4 4" fill="none" opacity="0.6"/>
-
-				<!-- 云端更新源节点 -->
-				<g transform="translate(60, 42)" filter="url(#heroDrop)">
-					<circle cx="35" cy="35" r="32" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
-					<circle cx="35" cy="35" r="26" fill="#eff6ff"/>
-					<path d="M26 40 a 6 6 0 0 1 -2 -11.6 a 10 10 0 0 1 19 -3.4 a 8 8 0 0 1 9 9 a 6 6 0 0 1 -4 6 z" fill="url(#heroBlueGrad)"/>
-					<path d="M35 31 v 8 m -3 -3 l 3 3 l 3 -3" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-					<circle cx="58" cy="18" r="4.5" fill="#10b981" stroke="#ffffff" stroke-width="1.5"/>
-				</g>
-
-				<!-- 数据流粒子 -->
-				<circle cx="195" cy="46" r="3" fill="#3b82f6"/>
-				<circle cx="240" cy="54" r="3.5" fill="#06b6d4"/>
-				<circle cx="215" cy="118" r="2.5" fill="#3b82f6" opacity="0.7"/>
-
-				<!-- 未来感路由器设备 -->
-				<g transform="translate(265, 45)" filter="url(#heroDrop)">
-					<path d="M 22 35 L 6 10" stroke="#64748b" stroke-width="3" stroke-linecap="round"/>
-					<path d="M 88 35 L 104 10" stroke="#64748b" stroke-width="3" stroke-linecap="round"/>
-					<path d="M 38 32 L 28 5" stroke="#94a3b8" stroke-width="2.5" stroke-linecap="round"/>
-					<path d="M 72 32 L 82 5" stroke="#94a3b8" stroke-width="2.5" stroke-linecap="round"/>
-					
-					<!-- 信号弧线 -->
-					<path d="M 1 6 A 12 12 0 0 1 13 0" stroke="#3b82f6" stroke-width="1.5" stroke-linecap="round" fill="none" opacity="0.8"/>
-					<path d="M 97 0 A 12 12 0 0 1 109 6" stroke="#3b82f6" stroke-width="1.5" stroke-linecap="round" fill="none" opacity="0.8"/>
-
-					<!-- 机身外壳 -->
-					<rect x="15" y="32" width="80" height="36" rx="8" fill="url(#heroCardGrad)" stroke="#cbd5e1" stroke-width="1.5"/>
-					<rect x="20" y="37" width="70" height="26" rx="5" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
-					<line x1="28" y1="56" x2="48" y2="56" stroke="#e2e8f0" stroke-width="1.5" stroke-linecap="round"/>
-					
-					<!-- 状态指示灯 -->
-					<circle cx="58" cy="50" r="2.2" fill="#10b981"/>
-					<circle cx="66" cy="50" r="2.2" fill="#3b82f6"/>
-					<circle cx="74" cy="50" r="2.2" fill="#3b82f6"/>
-					<circle cx="82" cy="50" r="2.2" fill="#06b6d4"/>
-				</g>
-
-				<!-- 安全检查徽标 -->
-				<g transform="translate(385, 25)" filter="url(#heroDrop)">
-					<rect x="0" y="0" width="46" height="46" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
-					<rect x="4" y="4" width="38" height="38" rx="9" fill="#ecfdf5"/>
-					<path d="M 23 12 L 15 16 V 23 C 15 28 18 32 23 34 C 28 32 31 28 31 23 V 16 Z" fill="url(#heroEmeraldGrad)"/>
-					<path d="M 20 23 L 22 25 L 26 21" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-				</g>
-
-				<!-- 速度标签 -->
-				<g transform="translate(330, 115)" filter="url(#heroDrop)">
-					<rect x="0" y="0" width="108" height="28" rx="14" fill="#ffffff" stroke="#dbeafe" stroke-width="1.2"/>
-					<circle cx="14" cy="14" r="6" fill="#eff6ff"/>
-					<polygon points="13 10 10 15 14 15 13 18 17 13 13 13" fill="#2563eb"/>
-					<text x="26" y="18" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="11" font-weight="600" fill="#1e40af">6x 并发分块</text>
-				</g>
-			</svg>
-		</div>
+	<div class="cbi-section ou-card ou-module-rail" id="card-modules">
+		<div class="ou-rail-label"><span class="ou-icon-slot" data-ou-icon="grid"></span><strong>功能模块</strong></div>
+		<div class="ou-module-grid"><button type="button" class="ou-module-tile ou-rail-tile" data-ou-drawer-open="states">
+				<span class="ou-rail-icon tone-cyan"><span class="ou-icon-slot" data-ou-icon="activity"></span></span>
+				<span class="ou-rail-copy"><strong>远程状态</strong><small>运行诊断</small></span>
+				<span class="ou-rail-arrow"><span class="ou-icon-slot" data-ou-icon="chevronRight"></span></span>
+			</button>
+			<button type="button" class="ou-module-tile ou-rail-tile" data-ou-drawer-open="backup">
+				<span class="ou-rail-icon tone-violet"><span class="ou-icon-slot" data-ou-icon="archive"></span></span>
+				<span class="ou-rail-copy"><strong>配置备份</strong><small>导出恢复</small></span>
+				<span class="ou-rail-arrow"><span class="ou-icon-slot" data-ou-icon="chevronRight"></span></span>
+			</button>
+			<button type="button" class="ou-module-tile ou-rail-tile" data-ou-drawer-open="config">
+				<span class="ou-rail-icon tone-blue"><span class="ou-icon-slot" data-ou-icon="sliders"></span></span>
+				<span class="ou-rail-copy"><strong>仓库配置</strong><small>更新源</small></span>
+				<span class="ou-rail-arrow"><span class="ou-icon-slot" data-ou-icon="chevronRight"></span></span>
+			</button>
+			<button type="button" class="ou-module-tile ou-rail-tile" data-ou-drawer-open="plugin">
+				<span class="ou-rail-icon tone-amber"><span class="ou-icon-slot" data-ou-icon="package"></span></span>
+				<span class="ou-rail-copy"><strong>插件更新</strong><small>自升级</small></span>
+				<span class="ou-rail-arrow"><span class="ou-icon-slot" data-ou-icon="chevronRight"></span></span>
+			</button></div>
 	</div>
 
-	<!-- 1. 固件状态 -->
-	<div class="cbi-section ou-card" id="card-status">
+	<div class="ou-workspace-grid">
+		<div class="ou-col-main">
+			<div class="cbi-section ou-card" id="card-status">
 		<div class="ou-card-head">
 			<div class="ou-head-title-wrap">
 				<div class="ou-icon-badge blue">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-head-icon"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>
+					<span class="ou-head-icon ou-icon-slot" data-ou-icon="legacy1" aria-hidden="true"></span>
 				</div>
 				<div>
 					<div class="ou-head-title-row">
-						<h3>固件状态与版本检测</h3>
+						<h3>固件更新</h3>
 						<span class="ou-status-pill ok" id="status-badge"><span class="ou-dot ok"></span> 就绪</span>
 					</div>
-					<p class="ou-head-sub">实时对比路由器当前内核与云端 Release 目标固件产物</p>
+					<p class="ou-head-sub">版本、适配与刷写</p>
 				</div>
 			</div>
 			<div class="ou-btn-row">
 				<button id="btn-check" class="btn ou-btn ou-btn-primary" type="button">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+					<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
 					<span class="btn-label">检查更新</span>
 				</button>
 				<button id="btn-upgrade" class="btn ou-btn ou-btn-success ou-btn-sparkle is-hidden" type="button" style="display:none">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>
-					<span class="btn-label">立即升级</span>
+					<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy2" aria-hidden="true"></span>
+					<span class="btn-label">升级</span>
 				</button>
 				<button id="btn-force" class="btn ou-btn ou-btn-danger is-hidden" type="button" title="即使已是最新版本也重新下载刷写" style="display:none">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
-					<span class="btn-label">强制更新</span>
+					<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy3" aria-hidden="true"></span>
+					<span class="btn-label">强制</span>
 				</button>
 			</div>
 		</div>
@@ -173,7 +77,7 @@
 		<div class="ou-stat-grid">
 			<div class="ou-stat-card">
 				<div class="ou-stat-icon-wrap">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-stat-icon"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+					<span class="ou-stat-icon ou-icon-slot" data-ou-icon="legacy4" aria-hidden="true"></span>
 				</div>
 				<div class="ou-stat-meta">
 					<span class="ou-stat-label">当前运行版本</span>
@@ -183,7 +87,7 @@
 			</div>
 			<div class="ou-stat-card">
 				<div class="ou-stat-icon-wrap">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-stat-icon"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+					<span class="ou-stat-icon ou-icon-slot" data-ou-icon="legacy5" aria-hidden="true"></span>
 				</div>
 				<div class="ou-stat-meta">
 					<div class="ou-stat-label-row">
@@ -196,7 +100,7 @@
 			</div>
 			<div class="ou-stat-card">
 				<div class="ou-stat-icon-wrap">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-stat-icon"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+					<span class="ou-stat-icon ou-icon-slot" data-ou-icon="legacy6" aria-hidden="true"></span>
 				</div>
 				<div class="ou-stat-meta">
 					<span class="ou-stat-label">固件规格与发布时间</span>
@@ -213,44 +117,41 @@
 		<!-- 检测依据：结论 + 关键事实 + 可展开证据链，替代原先挤在一行的标签流 -->
 		<div class="ou-evidence" id="check-evidence">
 			<div class="ou-evidence-head">
-				<div class="ou-evidence-heading">
-					<span class="ou-evidence-kicker">检测依据与判定规则</span>
-					<h4 class="ou-evidence-title">本机适配与版本判定</h4>
-				</div>
+				<div class="ou-evidence-heading"><span class="ou-icon-slot" data-ou-icon="shield"></span><strong>适配与版本判定</strong></div>
 				<div class="ou-evidence-status">
 					<span class="ou-evidence-state" id="evidence-state">待检测</span>
 					<a href="#" id="evidence-release-link" class="ou-evidence-link is-hidden" target="_blank" rel="noopener">
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-evidence-link-svg"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+						<span class="ou-evidence-link-svg ou-icon-slot" data-ou-icon="legacy7" aria-hidden="true"></span>
 						<span>Release 发布页</span>
 					</a>
 				</div>
 			</div>
-			<p class="ou-evidence-verdict" id="evidence-verdict">尚未执行检测。点击右上角「检查更新」后，这里会给出结论与完整证据链。</p>
+			<p class="ou-evidence-verdict" id="evidence-verdict">点击「检查更新」查看适配结论。</p>
 			<div class="ou-evidence-chips" id="evidence-chips"></div>
 			<button type="button" class="ou-evidence-toggle" id="evidence-toggle" aria-expanded="false">
-				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-evidence-toggle-svg"><polyline points="9 18 15 12 9 6"/></svg>
-				<span>展开判定详情</span>
+				<span class="ou-evidence-toggle-svg ou-icon-slot" data-ou-icon="chevronRight" aria-hidden="true"></span>
+				<span class="ou-ev-label">展开判定详情</span>
 			</button>
 			<div class="ou-evidence-facts" id="evidence-facts"></div>
 			<details class="ou-evidence-detail is-hidden" id="evidence-detail">
 				<summary class="ou-evidence-summary">
 					<span class="ou-evidence-summary-left">
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-evidence-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+						<span class="ou-evidence-chevron ou-icon-slot" data-ou-icon="chevronRight" aria-hidden="true"></span>
 						<span>完整判定依据</span>
 					</span>
 					<span class="ou-detail-count" id="evidence-basis-count">0 条</span>
 				</summary>
 				<ol class="ou-basis-list" id="evidence-basis"></ol>
-				<p class="ou-evidence-note">三通道判定：机型（本机 board 标识与资产机型逐段比对）、架构（资产声明架构与本机架构比对）、版本（tag 与资产名解析后比较）。任一通道未通过都会在结论中说明，不会用“通用固件”兜底。</p>
+				<p class="ou-evidence-note">依次核对机型、CPU 架构与版本关系；任一不符均明确提示。</p>
 			</details>
 		</div>
 
 		<!-- 检查结果提示框 -->
 		<div class="ou-notice-box" id="check-result-box">
 			<div class="ou-notice-icon-wrap">
-				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-notice-svg"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+				<span class="ou-notice-svg ou-icon-slot" data-ou-icon="info" aria-hidden="true"></span>
 			</div>
-			<p class="ou-hint" id="check-result">点击「检查更新」检测 GitHub 是否有新固件</p>
+			<p class="ou-hint" id="check-result">点击「检查更新」获取版本与适配结论</p>
 		</div>
 
 		<!-- 1c. 升级进度（置于下载任务上方，随任务显示） -->
@@ -258,30 +159,30 @@
 			<div class="ou-card-head">
 				<div class="ou-head-title-wrap">
 					<div class="ou-icon-badge cyan">
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-head-icon"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+						<span class="ou-head-icon ou-icon-slot" data-ou-icon="bolt" aria-hidden="true"></span>
 					</div>
 					<div>
 						<div class="ou-head-title-row">
-							<h3>固件升级进行中</h3>
-							<span class="ou-status-pill update">
+							<h3>升级任务</h3>
+							<span class="ou-status-pill update" id="progress-stage-badge">
 								<span class="ou-dot update"></span> 执行中
 							</span>
 						</div>
-						<p class="ou-head-sub">系统正在安全调度中，请保持路由器电源稳定连接，切勿断电</p>
+						<p class="ou-head-sub">刷写期间请保持供电稳定</p>
 					</div>
 				</div>
 			</div>
 
 			<!-- 升级流程步骤条 -->
-			<div class="ou-step-pipeline">
+			<div class="ou-step-pipeline" id="pipeline-steps-wrap">
 				<div class="ou-step-node" id="step-env">
 					<div class="ou-step-circle">1</div>
-					<span class="ou-step-text">环境预检</span>
+					<span class="ou-step-text">环境与适配</span>
 				</div>
 				<div class="ou-step-line"></div>
 				<div class="ou-step-node" id="step-dl">
 					<div class="ou-step-circle">2</div>
-					<span class="ou-step-text">分段下载</span>
+					<span class="ou-step-text">多路下载</span>
 				</div>
 				<div class="ou-step-line"></div>
 				<div class="ou-step-node" id="step-backup">
@@ -305,115 +206,91 @@
 				</div>
 			</div>
 			<div class="ou-progress-info">
-				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-info-icon"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 14 14"/></svg>
+				<span class="ou-info-icon ou-icon-slot" data-ou-icon="legacy8" aria-hidden="true"></span>
 				<span class="ou-hint" id="progress-text">正在启动升级流程...</span>
 			</div>
 		</div>
 
 		<!-- 下载任务（与固件状态合并） -->
-		<div class="ou-subsection">
-			<div class="ou-subsection-head">
-				<div class="ou-subsection-title">
-					<h4>下载任务</h4>
-					<span class="ou-subsection-sub">开始 / 暂停 / 继续 / 取消；完成后自动清理任务与安装包</span>
+
+	</div>
+		</div>
+		<div class="ou-side-stack">
+			<section class="cbi-section ou-card ou-task-card" id="card-tasks" aria-label="下载任务中心">
+			<div class="ou-card-head ou-compact-head">
+				<div class="ou-head-title-wrap">
+					<div class="ou-icon-badge blue"><span class="ou-icon-slot" data-ou-icon="download"></span></div>
+					<div><div class="ou-head-title-row"><h3>下载任务</h3><span class="ou-count-badge" id="task-count-badge">0</span></div><p class="ou-head-sub" id="task-summary-line">断点自动保留 · 停止后可续传</p></div>
 				</div>
-				<div class="ou-btn-row">
-					<button id="btn-start-download" class="btn ou-btn ou-btn-primary" type="button" title="仅下载并校验固件，不执行刷写">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-					<span class="btn-label">开始下载</span>
-					</button>
-					<button id="btn-pause-download" class="btn ou-btn ou-btn-default" type="button" title="在下一个分块边界暂停">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-					<span class="btn-label">暂停</span>
-					</button>
-					<button id="btn-resume-download" class="btn ou-btn ou-btn-default" type="button" title="继续已暂停的下载">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-					<span class="btn-label">继续</span>
-					</button>
-					<button id="btn-cancel-download" class="btn ou-btn ou-btn-danger" type="button" title="取消当前下载，保留断点续传记录">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
-					<span class="btn-label">取消</span>
-					</button>
+				<div class="ou-task-controls" role="group" aria-label="下载控制">
+					<button type="button" class="btn ou-btn ou-btn-primary ou-btn-sm" id="btn-start-download" title="下载并校验固件，不执行刷写"><span class="ou-icon-slot" data-ou-icon="download"></span><span class="btn-label">下载固件</span></button>
+					<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-pause-download" title="暂停并断开连接，保留已下分块"><span class="ou-icon-slot" data-ou-icon="pause"></span><span class="btn-label">暂停</span></button>
+					<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-resume-download" title="从已保存断点继续下载"><span class="ou-icon-slot" data-ou-icon="play"></span><span class="btn-label">继续</span></button>
+					<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm ou-btn-stop" id="btn-cancel-download" title="停止当前任务并保留断点，稍后可在本线路续传"><span class="ou-icon-slot" data-ou-icon="stop"></span><span class="btn-label">停止</span></button>
 				</div>
 			</div>
-			<div class="ou-table-responsive">
-			<table class="ou-table" id="task-table">
-			<thead>
-			<tr>
-			<th>文件 / 任务</th>
-			<th>状态 / 进度</th>
-			<th>速度</th>
-			<th>原因 / 备注</th>
-			<th style="width:100px;text-align:right">操作</th>
-			</tr>
-			</thead>
-			<tbody>
-			<tr><td colspan="5" class="ou-empty">暂无下载任务</td></tr>
-			</tbody>
-			</table>
+
+			<div class="ou-tlive" id="task-live-panel">
+				<div class="ou-tlive-ring" id="task-live-ring"></div>
+				<div class="ou-tlive-main">
+					<div class="ou-tlive-title-row"><strong id="task-live-name">暂无活动传输</strong><span class="ou-tlive-state" id="task-live-state">空闲</span></div>
+					<div class="ou-tlive-segs" id="task-live-segments"></div>
+					<div class="ou-tlive-metrics" id="task-live-metrics"><span>就绪 · 多连接自动调度</span></div>
+				</div>
+				<div class="ou-tlive-speed">
+					<strong id="task-live-speed">0 KB/s</strong>
+					<div class="ou-tlive-spark" id="task-speed-spark"></div>
+				</div>
 			</div>
-			<p class="ou-hint" id="task-hint"></p>
+
+			<div class="ou-task-filterbar">
+				<div class="ou-filter-group" role="group" aria-label="任务筛选">
+					<button type="button" class="ou-filter-chip is-active" data-task-filter="all">全部</button>
+					<button type="button" class="ou-filter-chip" data-task-filter="active">进行中</button>
+					<button type="button" class="ou-filter-chip" data-task-filter="history">历史</button>
+				</div>
+				<button type="button" class="btn ou-btn ou-btn-default ou-btn-icon-sm" id="btn-refresh-tasks" title="刷新任务" aria-label="刷新任务"><span class="ou-icon-slot" data-ou-icon="refresh"></span></button>
+			</div>
+			<p class="ou-hint ou-task-hint" id="task-hint"></p>
+			<div class="ou-task-list" id="task-list" role="list" aria-live="polite"></div>
+			<div class="ou-task-more-bar"><button type="button" class="btn ou-btn ou-btn-default ou-btn-more" id="btn-task-more" style="display:none">展开更多</button></div>
+		</section>
+
+			<div class="cbi-section ou-card" id="card-log">
+		<div class="ou-card-head ou-compact-head">
+			<div class="ou-head-title-wrap">
+				<div class="ou-icon-badge slate"><span class="ou-icon-slot" data-ou-icon="terminal"></span></div>
+				<div><div class="ou-head-title-row"><h3>运行日志</h3><span class="ou-live-tag">最近</span></div></div>
+			</div>
+			<div class="ou-head-actions ou-compact-actions">
+				<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-clear-log" title="清空日志"><span class="ou-icon-slot" data-ou-icon="trash"></span><span class="btn-label">清空</span></button>
+				<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-refresh-log" title="刷新日志"><span class="ou-icon-slot" data-ou-icon="refresh"></span><span class="btn-label">刷新</span></button>
+			</div>
+		</div>
+
+		<!-- 终端风格日志窗口 -->
+		<div class="ou-terminal-window">
+			<div class="ou-terminal-titlebar">
+				<div class="ou-terminal-dots">
+					<span class="ou-dot red"></span>
+					<span class="ou-dot yellow"></span>
+					<span class="ou-dot green"></span>
+				</div>
+				<span class="ou-terminal-title">/tmp/online-upgrade.log</span>
+				<div class="ou-terminal-spacer"></div>
+				<span class="ou-terminal-limit-badge" id="log-limit-badge">上限 512KB</span>
+			</div>
+			<div class="ou-terminal ou-log" id="log-view"><div class="ou-log-empty">日志加载中...</div></div>
+		</div>
+	</div>
 		</div>
 	</div>
 
+	<!-- 1. 固件状态 -->
+
+
 	<!-- 1c. 功能模块入口：按钮打开独立面板 -->
-	<div class="cbi-section ou-card" id="card-modules">
-		<div class="ou-card-head">
-			<div class="ou-head-title-wrap">
-				<div class="ou-icon-badge blue">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-head-icon"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-				</div>
-				<div>
-					<div class="ou-head-title-row">
-						<h3>功能模块</h3>
-					</div>
-					<p class="ou-head-sub">按需打开独立面板；桌面端为右侧抽屉，移动端为底部面板，关闭仅通过面板内的关闭按钮</p>
-				</div>
-			</div>
-		</div>
-		<div class="ou-module-grid">
-			<button type="button" class="ou-module-tile" data-ou-drawer-open="states">
-				<span class="ou-module-icon violet">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-9 4 18 3-9h4"/></svg>
-				</span>
-				<span class="ou-module-text">
-					<span class="ou-module-name">远程状态与统一诊断</span>
-					<span class="ou-module-desc">Actions / Releases / Artifacts / 兼容性四套状态与诊断结论</span>
-				</span>
-				<svg class="ou-module-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
-			</button>
-			<button type="button" class="ou-module-tile" data-ou-drawer-open="backup">
-				<span class="ou-module-icon amber">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-				</span>
-				<span class="ou-module-text">
-					<span class="ou-module-name">配置备份与灾备恢复</span>
-					<span class="ou-module-desc">创建 / 下载 / 自动恢复 / 手动还原历史配置快照</span>
-				</span>
-				<svg class="ou-module-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
-			</button>
-			<button type="button" class="ou-module-tile" data-ou-drawer-open="config">
-				<span class="ou-module-icon blue">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
-				</span>
-				<span class="ou-module-text">
-					<span class="ou-module-name">仓库与更新源配置</span>
-					<span class="ou-module-desc">Release 源识别、固件匹配规则、加速代理与高级调优</span>
-				</span>
-				<svg class="ou-module-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
-			</button>
-			<button type="button" class="ou-module-tile" data-ou-drawer-open="plugin">
-				<span class="ou-module-icon indigo">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-				</span>
-				<span class="ou-module-text">
-					<span class="ou-module-name">插件版本与自我更新</span>
-					<span class="ou-module-desc">独立于固件升级，按发布清单校验后原地更新插件自身</span>
-				</span>
-				<svg class="ou-module-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
-			</button>
-		</div>
-	</div>
+
 
 	<!-- 模块抽屉：桌面右侧 Drawer / 移动端 Bottom Sheet；遮罩与 ESC 不关闭 -->
 	<div class="ou-drawer" id="drawer-states" aria-hidden="true">
@@ -426,7 +303,7 @@
 					<div class="ou-card-head">
 						<div class="ou-head-title-wrap">
 							<div class="ou-icon-badge violet">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-head-icon"><path d="M3 12h4l3-9 4 18 3-9h4"/></svg>
+								<span class="ou-head-icon ou-icon-slot" data-ou-icon="legacy9" aria-hidden="true"></span>
 							</div>
 							<div>
 								<div class="ou-head-title-row">
@@ -440,7 +317,7 @@
 							<button id="btn-states-refresh" class="btn ou-btn ou-btn-primary" type="button" title="刷新四套状态模型（重新查询 GitHub）">刷新状态</button>
 							<button id="btn-states-reload" class="btn ou-btn ou-btn-default" type="button" title="仅读取缓存，不发起网络请求">读取缓存</button>
 							<button type="button" class="btn ou-btn ou-btn-danger ou-drawer-close" data-ou-drawer-close="states" title="关闭面板（不会自动保存）">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span>
 								<span class="btn-label">关闭</span>
 							</button>
 						</div>
@@ -510,7 +387,7 @@
 					<div class="ou-card-head">
 						<div class="ou-head-title-wrap">
 							<div class="ou-icon-badge amber">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-head-icon"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+								<span class="ou-head-icon ou-icon-slot" data-ou-icon="legacy5" aria-hidden="true"></span>
 							</div>
 							<div>
 								<div class="ou-head-title-row">
@@ -521,24 +398,24 @@
 						</div>
 						<div class="ou-btn-row">
 							<button id="btn-backup" class="btn ou-btn ou-btn-default" type="button">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><line x1="12" y1="12" x2="12" y2="16"/><line x1="10" y1="14" x2="14" y2="14"/></svg>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy10" aria-hidden="true"></span>
 								<span class="btn-label">创建备份</span>
 							</button>
 							<button id="btn-download" class="btn ou-btn ou-btn-default" type="button">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="download" aria-hidden="true"></span>
 								<span class="btn-label">下载备份</span>
 							</button>
 							<button id="btn-auto-restore" class="btn ou-btn ou-btn-default" type="button" title="从路由器本地最新备份恢复">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy11" aria-hidden="true"></span>
 								<span class="btn-label">自动恢复</span>
 							</button>
 							<button id="btn-manual-restore" class="btn ou-btn ou-btn-default" type="button" title="上传本地备份文件恢复">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy12" aria-hidden="true"></span>
 								<span class="btn-label">手动恢复</span>
 							</button>
 							<input type="file" id="manual-backup-file" accept=".tar.gz,.tgz,.gz" style="display:none">
 							<button type="button" class="btn ou-btn ou-btn-danger ou-drawer-close" data-ou-drawer-close="backup" title="关闭面板（不会自动保存）">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span>
 								<span class="btn-label">关闭</span>
 							</button>
 						</div>
@@ -576,7 +453,7 @@
 					<div class="ou-card-head">
 						<div class="ou-head-title-wrap">
 							<div class="ou-icon-badge violet">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-head-icon"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+								<span class="ou-head-icon ou-icon-slot" data-ou-icon="legacy13" aria-hidden="true"></span>
 							</div>
 							<div>
 								<div class="ou-head-title-row">
@@ -588,7 +465,7 @@
 						<div class="ou-btn-row">
 							<span class="ou-drawer-dirty" id="config-dirty" hidden>未保存的修改</span>
 							<button type="button" class="btn ou-btn ou-btn-danger ou-drawer-close" data-ou-drawer-close="config" title="关闭面板（不会自动保存）">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span>
 								<span class="btn-label">关闭</span>
 							</button>
 						</div>
@@ -604,11 +481,11 @@
 							<p class="ou-field-help">支持粘贴 GitHub Release 页面链接、仓库主页链接，或直接填写 <code>owner/repo</code>：</p>
 							<div class="ou-input-group">
 								<div class="ou-input-wrap">
-									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-input-svg"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+									<span class="ou-input-svg ou-icon-slot" data-ou-icon="link" aria-hidden="true"></span>
 									<input type="text" id="cfg-url" class="ou-input-text" placeholder="例: https://github.com/owner/repo/releases/tag/xxx" spellcheck="false">
 								</div>
 								<button id="btn-parse-url" class="btn ou-btn ou-btn-default" type="button">
-									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+									<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy14" aria-hidden="true"></span>
 									<span class="btn-label">识别并填入</span>
 								</button>
 							</div>
@@ -623,7 +500,7 @@
 							<p class="ou-field-help">实时拉取该仓库最新 Release 产物附件（已自动过滤小于 15MB 的非固件小文件），点选固件文件即可全自动生成匹配正则：</p>
 							<div class="ou-input-group">
 								<button id="btn-fetch-assets" class="btn ou-btn ou-btn-default" type="button">
-									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+									<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy15" aria-hidden="true"></span>
 									<span class="btn-label">获取固件列表</span>
 								</button>
 								<span class="ou-resolved-tag" id="asset-resolved"></span>
@@ -632,7 +509,7 @@
 								<div class="ou-asset-select-row">
 									<select id="cfg-asset" class="ou-input-select"></select>
 									<button id="btn-apply-asset" class="btn ou-btn ou-btn-primary" type="button">
-										<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polyline points="20 6 9 17 4 12"/></svg>
+										<span class="ou-btn-svg ou-icon-slot" data-ou-icon="check" aria-hidden="true"></span>
 										<span class="btn-label">使用此文件 → 生成规则</span>
 									</button>
 								</div>
@@ -647,7 +524,7 @@
 							</div>
 							<p class="ou-field-help">加速 GitHub Releases 固件下载，国内网络环境强烈推荐启用。下列节点均已于 2026-11-10 实测可正常代理文件下载：</p>
 							<div class="ou-input-wrap">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-input-svg"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+								<span class="ou-input-svg ou-icon-slot" data-ou-icon="legacy16" aria-hidden="true"></span>
 								<input type="text" id="cfg-proxy" class="ou-input-text" placeholder="https://gh.acg2.mom/ (留空直连 GitHub)" spellcheck="false">
 							</div>
 							<div class="ou-proxy-quick-pills">
@@ -667,7 +544,7 @@
 					<!-- 配置摘要栏 -->
 					<div class="ou-config-summary-card">
 						<div class="ou-summary-icon">
-							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+							<span class="ou-icon-slot" data-ou-icon="info" aria-hidden="true"></span>
 						</div>
 						<div class="ou-summary-text" id="config-summary">尚未配置固件源</div>
 					</div>
@@ -676,7 +553,7 @@
 					<details id="adv-box" class="ou-details">
 						<summary class="ou-summary">
 							<div class="ou-summary-left">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-chevron-svg"><polyline points="9 18 15 12 9 6"/></svg>
+								<span class="ou-chevron-svg ou-icon-slot" data-ou-icon="chevronRight" aria-hidden="true"></span>
 								<span>高级配置 (仓库、标签模式、匹配规则及多线程下载调优)</span>
 							</div>
 							<span class="ou-badge-tune">可选参数</span>
@@ -805,7 +682,7 @@
 					<div class="ou-card-foot">
 						<div class="ou-hint" id="config-hint"></div>
 						<button id="btn-save-config" class="btn ou-btn ou-btn-primary" type="button">
-							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polyline points="20 6 9 17 4 12"/></svg>
+							<span class="ou-btn-svg ou-icon-slot" data-ou-icon="check" aria-hidden="true"></span>
 							<span class="btn-label">保存配置</span>
 						</button>
 					</div>
@@ -825,7 +702,7 @@
 					<div class="ou-card-head">
 						<div class="ou-head-title-wrap">
 							<div class="ou-icon-badge indigo">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-head-icon"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+								<span class="ou-head-icon ou-icon-slot" data-ou-icon="legacy5" aria-hidden="true"></span>
 							</div>
 							<div>
 								<div class="ou-head-title-row">
@@ -837,19 +714,19 @@
 						</div>
 						<div class="ou-btn-row">
 							<button id="btn-plugin-check" class="btn ou-btn ou-btn-default" type="button">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
 								<span class="btn-label">检查插件更新</span>
 							</button>
 							<button id="btn-plugin-update" class="btn ou-btn ou-btn-success is-hidden" type="button" disabled>
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy12" aria-hidden="true"></span>
 								<span class="btn-label">更新插件</span>
 							</button>
 							<button id="btn-plugin-reload" class="btn ou-btn ou-btn-primary is-hidden" type="button">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
 								<span class="btn-label">刷新页面</span>
 							</button>
 							<button type="button" class="btn ou-btn ou-btn-danger ou-drawer-close" data-ou-drawer-close="plugin" title="关闭面板（不会自动保存）">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span>
 								<span class="btn-label">关闭</span>
 							</button>
 						</div>
@@ -887,7 +764,7 @@
 
 					<details class="ou-plugin-convention">
 						<summary class="ou-plugin-convention-summary">
-							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-evidence-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+							<span class="ou-evidence-chevron ou-icon-slot" data-ou-icon="chevronRight" aria-hidden="true"></span>
 							<span>发布标签与产物命名规范（自更新依赖）</span>
 						</summary>
 						<div class="ou-convention-grid">
@@ -904,65 +781,13 @@
 	</div>
 
 	<!-- 5. 运行日志 -->
-	<div class="cbi-section ou-card" id="card-log">
-		<div class="ou-card-head">
-			<div class="ou-head-title-wrap">
-				<div class="ou-icon-badge slate">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-head-icon"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-				</div>
-				<div>
-					<div class="ou-head-title-row">
-						<h3>运行日志</h3>
-					</div>
-					<p class="ou-head-sub">实时查看后端 Tokio 多线程分段下载与升级调度日志（512KB 上限、按任务类型筛选与统计，支持随时清空）</p>
-				</div>
-			</div>
-			<div class="ou-btn-row">
-				<button id="btn-clear-log" class="btn ou-btn ou-btn-default" type="button" title="清空当前日志文件">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-					<span class="btn-label">清空日志</span>
-				</button>
-				<button id="btn-refresh-log" class="btn ou-btn ou-btn-default" type="button">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-					<span class="btn-label">刷新日志</span>
-				</button>
-			</div>
-		</div>
 
-		<!-- 终端风格日志窗口 -->
-		<div class="ou-terminal-window">
-			<div class="ou-terminal-titlebar">
-				<div class="ou-terminal-dots">
-					<span class="ou-dot red"></span>
-					<span class="ou-dot yellow"></span>
-					<span class="ou-dot green"></span>
-				</div>
-				<span class="ou-terminal-title">/tmp/online-upgrade.log</span>
-				<div class="ou-terminal-spacer"></div>
-				<span class="ou-terminal-limit-badge" id="log-limit-badge">上限 512KB</span>
-			</div>
-			<div class="ou-terminal ou-log" id="log-view"><div class="ou-log-empty">日志加载中...</div></div>
-		</div>
-	</div>
 </div>
 
 <!-- 重启遮罩 -->
 <div id="reboot-overlay" class="ou-overlay" style="display:none">
 	<div class="ou-reboot-card">
-		<div class="ou-reboot-graphic">
-			<svg class="ou-reboot-svg" viewBox="0 0 120 120">
-				<circle class="ou-ring ou-ring-1" cx="60" cy="60" r="45" />
-				<circle class="ou-ring ou-ring-2" cx="60" cy="60" r="35" />
-				<circle class="ou-ring-progress" cx="60" cy="60" r="28" />
-				<g transform="translate(44, 44)">
-					<rect x="2" y="10" width="28" height="14" rx="3" fill="#2563eb"/>
-					<circle cx="8" cy="17" r="1.5" fill="#ffffff"/>
-					<circle cx="14" cy="17" r="1.5" fill="#ffffff"/>
-					<line x1="8" y1="10" x2="5" y2="3" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/>
-					<line x1="24" y1="10" x2="27" y2="3" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/>
-				</g>
-			</svg>
-		</div>
+		<div class="ou-reboot-graphic" id="reboot-graphic-mount"></div>
 		<h2 class="ou-reboot-title">路由器正在重启</h2>
 		<p class="ou-reboot-desc">固件已成功刷写，网络服务与系统配置正在自举恢复中，请耐心等待上线...</p>
 		
@@ -977,7 +802,7 @@
 		</div>
 
 		<button id="btn-reload" class="btn ou-btn ou-btn-primary ou-btn-lg" type="button">
-			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="ou-btn-svg"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+			<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
 			<span class="btn-label">立即尝试刷新</span>
 		</button>
 	</div>
@@ -995,7 +820,7 @@
 				<h3 class="ou-dialog-title" id="ou-dialog-title">请确认</h3>
 			</div>
 			<button type="button" class="ou-dialog-close" id="ou-dialog-close" aria-label="关闭弹窗">
-				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+				<span class="ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span>
 			</button>
 		</div>
 		<div class="ou-dialog-body" id="ou-dialog-body"></div>
@@ -1007,6 +832,7 @@
 </div>
 
 <script>window.__OU_SESSION__ = '{{ ctx.authsession || "" }}';</script>
-<script src="{{ resource }}/online-upgrade/app.js?v=2.6.17"></script>
+<script src="{{ resource }}/online-upgrade/icons.js?v=2.7.0"></script>
+<script src="{{ resource }}/online-upgrade/app.js?v=2.7.0"></script>
 
 {% include('footer') %}

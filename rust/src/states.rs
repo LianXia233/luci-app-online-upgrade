@@ -36,19 +36,42 @@ pub fn read_only() -> Value {
     let compat = CompatModel::load(dev.clone());
     let network = network_cached();
     let diag = diagnostics::diagnose(&actions, &releases, &artifacts, &compat, network.as_ref());
-    assemble(&repo, &dev, &actions, &releases, &artifacts, &compat, network.as_ref(), &diag, false)
+    assemble(
+        &repo,
+        &dev,
+        &actions,
+        &releases,
+        &artifacts,
+        &compat,
+        network.as_ref(),
+        &diag,
+        false,
+    )
 }
 
 fn network_cached() -> Option<ProbeResult> {
     let ttl = crate::cache::ttl_from_uci("ttl_network", crate::cache::TTL_NETWORK);
     let env = crate::cache::read(crate::cache::NETWORK_FILE)?;
     let p = env.payload.get("probe")?;
-    let class = ghapi::NetClass::from_code(p.get("class").and_then(|v| v.as_str()).unwrap_or("unknown"));
+    let class =
+        ghapi::NetClass::from_code(p.get("class").and_then(|v| v.as_str()).unwrap_or("unknown"));
     Some(ProbeResult {
-        target: p.get("target").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        target: p
+            .get("target")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         class,
-        label: p.get("label").and_then(|v| v.as_str()).unwrap_or(class.label()).to_string(),
-        detail: p.get("detail").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        label: p
+            .get("label")
+            .and_then(|v| v.as_str())
+            .unwrap_or(class.label())
+            .to_string(),
+        detail: p
+            .get("detail")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         http_status: p.get("http_status").and_then(|v| v.as_u64()).unwrap_or(0),
         latency_ms: p.get("latency_ms").and_then(|v| v.as_u64()).unwrap_or(0),
         retryable: matches!(p.get("retryable"), Some(Value::Bool(true))),
@@ -76,7 +99,10 @@ fn assemble(
         ("ok".into(), Value::Bool(true)),
         ("repo".into(), Value::str(repo)),
         ("generated_at".into(), Value::num(crate::cache::now())),
-        ("generated_at_local".into(), Value::str(&crate::cache::human_ts(crate::cache::now()))),
+        (
+            "generated_at_local".into(),
+            Value::str(&crate::cache::human_ts(crate::cache::now())),
+        ),
         ("refreshed".into(), Value::Bool(refreshed)),
         ("device".into(), dev.to_json()),
         ("actions".into(), actions.to_json()),
@@ -113,10 +139,7 @@ fn assemble(
                 ),
             ]),
         ),
-        (
-            "policy".into(),
-            network::policy_json(&ApiCfg::from_uci()),
-        ),
+        ("policy".into(), network::policy_json(&ApiCfg::from_uci())),
     ])
 }
 
@@ -140,20 +163,32 @@ pub async fn refresh_all(only: Option<&str>, force: bool) -> Value {
         // 单模型刷新：其余从缓存读取，绝不触发它们的网络请求
         let (a, r, t, n) = tokio::join!(
             async {
-                if want("actions") { ActionsModel::refresh(&hub, &repo_spec, force).await }
-                else { ActionsModel::load(&repo) }
+                if want("actions") {
+                    ActionsModel::refresh(&hub, &repo_spec, force).await
+                } else {
+                    ActionsModel::load(&repo)
+                }
             },
             async {
-                if want("releases") { ReleasesModel::refresh(&hub, &repo_spec, force).await }
-                else { ReleasesModel::load(&repo) }
+                if want("releases") {
+                    ReleasesModel::refresh(&hub, &repo_spec, force).await
+                } else {
+                    ReleasesModel::load(&repo)
+                }
             },
             async {
-                if want("artifacts") { ArtifactsModel::refresh(&hub, &repo_spec, force).await }
-                else { ArtifactsModel::load(&repo) }
+                if want("artifacts") {
+                    ArtifactsModel::refresh(&hub, &repo_spec, force).await
+                } else {
+                    ArtifactsModel::load(&repo)
+                }
             },
             async {
-                if want("network") { Some(network::probe(&hub, force).await) }
-                else { network_cached() }
+                if want("network") {
+                    Some(network::probe(&hub, force).await)
+                } else {
+                    network_cached()
+                }
             },
         );
         (a, r, t, n)
@@ -182,7 +217,17 @@ pub async fn refresh_all(only: Option<&str>, force: bool) -> Value {
     };
 
     let diag = diagnostics::diagnose(&actions, &releases, &artifacts, &compat, net.as_ref());
-    assemble(&repo, &dev, &actions, &releases, &artifacts, &compat, net.as_ref(), &diag, true)
+    assemble(
+        &repo,
+        &dev,
+        &actions,
+        &releases,
+        &artifacts,
+        &compat,
+        net.as_ref(),
+        &diag,
+        true,
+    )
 }
 
 fn error_state(msg: &str) -> Value {
@@ -193,7 +238,9 @@ fn error_state(msg: &str) -> Value {
         ("model".into(), Value::str(MODEL)),
         (
             "hint".into(),
-            Value::str("请先在「仓库配置」中填写有效的公开 GitHub 仓库地址（owner/repo 或完整 URL）"),
+            Value::str(
+                "请先在「仓库配置」中填写有效的公开 GitHub 仓库地址（owner/repo 或完整 URL）",
+            ),
         ),
     ])
 }
@@ -212,7 +259,12 @@ pub fn device_json() -> Value {
 pub async fn probe_repo(input: &str) -> Value {
     let spec = match ghapi::parse_repo(input) {
         Ok(s) => s,
-        Err(e) => return Value::Obj(vec![("ok".into(), Value::Bool(false)), ("error".into(), Value::str(&e))]),
+        Err(e) => {
+            return Value::Obj(vec![
+                ("ok".into(), Value::Bool(false)),
+                ("error".into(), Value::str(&e)),
+            ])
+        }
     };
     let hub = Hub::new(ApiCfg::from_uci());
     let meta = match ghapi::fetch_repo_meta(&hub, &spec).await {
@@ -233,12 +285,17 @@ pub async fn probe_repo(input: &str) -> Value {
             .and_then(|x| x.as_arr())
             .unwrap_or(&[])
             .iter()
-            .map(|w| Value::Obj(vec![
-                ("id".into(), w.get("id").cloned().unwrap_or(Value::Null)),
-                ("name".into(), w.get("name").cloned().unwrap_or(Value::Null)),
-                ("path".into(), w.get("path").cloned().unwrap_or(Value::Null)),
-                ("state".into(), w.get("state").cloned().unwrap_or(Value::Null)),
-            ]))
+            .map(|w| {
+                Value::Obj(vec![
+                    ("id".into(), w.get("id").cloned().unwrap_or(Value::Null)),
+                    ("name".into(), w.get("name").cloned().unwrap_or(Value::Null)),
+                    ("path".into(), w.get("path").cloned().unwrap_or(Value::Null)),
+                    (
+                        "state".into(),
+                        w.get("state").cloned().unwrap_or(Value::Null),
+                    ),
+                ])
+            })
             .collect(),
         Err(_) => Vec::new(), // Workflow 列表失败不影响仓库验证结果
     };
@@ -274,7 +331,14 @@ mod tests {
     fn read_only_never_panics_without_config() {
         let v = read_only();
         assert_eq!(v.get("model").and_then(|x| x.as_str()), Some("states"));
-        for k in ["device", "actions", "releases", "artifacts", "compat", "diagnostics"] {
+        for k in [
+            "device",
+            "actions",
+            "releases",
+            "artifacts",
+            "compat",
+            "diagnostics",
+        ] {
             assert!(v.get(k).is_some(), "缺少 {k}");
         }
     }
@@ -311,7 +375,11 @@ mod tests {
     fn error_state_gives_actionable_hint() {
         let v = error_state("仓库地址为空");
         assert_eq!(v.get("ok"), Some(&Value::Bool(false)));
-        assert!(v.get("hint").and_then(|x| x.as_str()).unwrap().contains("仓库配置"));
+        assert!(v
+            .get("hint")
+            .and_then(|x| x.as_str())
+            .unwrap()
+            .contains("仓库配置"));
     }
 
     #[test]

@@ -17,8 +17,17 @@ pub const MODEL: &str = "artifacts";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArtifactsState {
-    NotChecked, Querying, Available, Multiple, Expired, Deleted,
-    NotDownloadable, NotGenerated, ApiFailed, RateLimited, Unknown,
+    NotChecked,
+    Querying,
+    Available,
+    Multiple,
+    Expired,
+    Deleted,
+    NotDownloadable,
+    NotGenerated,
+    ApiFailed,
+    RateLimited,
+    Unknown,
 }
 
 impl ArtifactsState {
@@ -69,7 +78,10 @@ impl ArtifactsState {
     }
     /// 是否存在可用（未过期）产物
     pub fn has_usable(self) -> bool {
-        matches!(self, ArtifactsState::Available | ArtifactsState::Multiple | ArtifactsState::NotDownloadable)
+        matches!(
+            self,
+            ArtifactsState::Available | ArtifactsState::Multiple | ArtifactsState::NotDownloadable
+        )
     }
 }
 
@@ -125,21 +137,36 @@ impl ArtifactInfo {
             ("id".into(), Value::num(self.id)),
             ("name".into(), Value::str(&self.name)),
             ("size".into(), Value::num(self.size)),
-            ("size_human".into(), Value::str(&crate::github::human_size(self.size))),
+            (
+                "size_human".into(),
+                Value::str(&crate::github::human_size(self.size)),
+            ),
             ("created_at".into(), Value::str(&self.created_at)),
-            ("created_at_local".into(), Value::str(&crate::github::utc_to_local(&self.created_at))),
+            (
+                "created_at_local".into(),
+                Value::str(&crate::github::utc_to_local(&self.created_at)),
+            ),
             ("updated_at".into(), Value::str(&self.updated_at)),
             ("expires_at".into(), Value::str(&self.expires_at)),
-            ("expires_at_local".into(), Value::str(&crate::github::utc_to_local(&self.expires_at))),
+            (
+                "expires_at_local".into(),
+                Value::str(&crate::github::utc_to_local(&self.expires_at)),
+            ),
             ("expired".into(), Value::Bool(self.expired)),
             ("archived".into(), Value::Bool(self.archived)),
             ("run_id".into(), Value::num(self.run_id)),
             ("workflow_id".into(), Value::num(self.workflow_id)),
             ("head_sha".into(), Value::str(&self.head_sha)),
             ("download_url".into(), Value::str(&self.download_url)),
-            ("downloadable".into(), Value::Bool(self.anonymous_downloadable)),
+            (
+                "downloadable".into(),
+                Value::Bool(self.anonymous_downloadable),
+            ),
             ("is_firmware".into(), Value::Bool(false)),
-            ("note".into(), Value::str("Artifact 需下载后安全解析内部文件，不能凭名称判定固件")),
+            (
+                "note".into(),
+                Value::str("Artifact 需下载后安全解析内部文件，不能凭名称判定固件"),
+            ),
             ("file".into(), self.file.to_json()),
         ])
     }
@@ -201,8 +228,12 @@ impl ArtifactsModel {
                 file: v
                     .get("file")
                     .cloned()
-                    .map(|fv| FirmwareFile::new(&gs(&fv, "name"), crate::firmware::FileSource::Artifact))
-                    .unwrap_or_else(|| FirmwareFile::new("", crate::firmware::FileSource::Artifact)),
+                    .map(|fv| {
+                        FirmwareFile::new(&gs(&fv, "name"), crate::firmware::FileSource::Artifact)
+                    })
+                    .unwrap_or_else(|| {
+                        FirmwareFile::new("", crate::firmware::FileSource::Artifact)
+                    }),
             })
             .collect();
         ArtifactsModel {
@@ -226,17 +257,38 @@ impl ArtifactsModel {
                 "artifacts".into(),
                 Value::Arr(self.artifacts.iter().map(|a| a.to_json()).collect()),
             ),
-            ("artifact_count".into(), Value::num(self.artifacts.len() as u64)),
+            (
+                "artifact_count".into(),
+                Value::num(self.artifacts.len() as u64),
+            ),
             ("total_count".into(), Value::num(self.total_count)),
             ("usable_count".into(), Value::num(usable as u64)),
-            ("expired_count".into(), Value::num(self.artifacts.iter().filter(|a| a.expired).count() as u64)),
+            (
+                "expired_count".into(),
+                Value::num(self.artifacts.iter().filter(|a| a.expired).count() as u64),
+            ),
             (
                 "downloadable_count".into(),
-                Value::num(self.artifacts.iter().filter(|a| a.anonymous_downloadable).count() as u64),
+                Value::num(
+                    self.artifacts
+                        .iter()
+                        .filter(|a| a.anonymous_downloadable)
+                        .count() as u64,
+                ),
             ),
-            ("note".into(), Value::str("Artifact 是临时构建产物，会过期；内部文件需下载后解析")),
+            (
+                "note".into(),
+                Value::str("Artifact 是临时构建产物，会过期；内部文件需下载后解析"),
+            ),
         ];
-        model::frame(MODEL, self.state.code(), &self.label, data, &self.meta, self.ttl)
+        model::frame(
+            MODEL,
+            self.state.code(),
+            &self.label,
+            data,
+            &self.meta,
+            self.ttl,
+        )
     }
 
     pub async fn refresh(hub: &Hub, repo: &RepoSpec, force: bool) -> ArtifactsModel {
@@ -269,7 +321,11 @@ impl ArtifactsModel {
             }
             Err(e) => {
                 crate::logline!("[artifacts] 查询失败: {} ({})", e.code(), e.user_message());
-                let status = if e.is_rate_limited() { "rate_limited" } else { "error" };
+                let status = if e.is_rate_limited() {
+                    "rate_limited"
+                } else {
+                    "error"
+                };
                 let mut env = cache::preserve_on_failure(ARTIFACTS_FILE, status, &e.user_message());
                 let meta = ApiMeta::from_error(&e, &env);
                 env.payload = model::replace_api(env.payload.clone(), &meta);
@@ -359,7 +415,11 @@ trait IfEmpty {
 }
 impl IfEmpty for String {
     fn if_empty(self, fallback: &str) -> String {
-        if self.is_empty() { fallback.to_string() } else { self }
+        if self.is_empty() {
+            fallback.to_string()
+        } else {
+            self
+        }
     }
 }
 
@@ -375,12 +435,18 @@ mod tests {
             ("expired".into(), Value::Bool(expired)),
             ("created_at".into(), Value::str("2026-11-13T01:00:00Z")),
             ("expires_at".into(), Value::str("2026-12-13T01:00:00Z")),
-            ("archive_download_url".into(), Value::str("https://api.github.com/repos/o/r/actions/artifacts/77/zip")),
-            ("workflow_run".into(), Value::Obj(vec![
-                ("id".into(), Value::num(1234)),
-                ("workflow_id".into(), Value::num(5678)),
-                ("head_sha".into(), Value::str("abcdef")),
-            ])),
+            (
+                "archive_download_url".into(),
+                Value::str("https://api.github.com/repos/o/r/actions/artifacts/77/zip"),
+            ),
+            (
+                "workflow_run".into(),
+                Value::Obj(vec![
+                    ("id".into(), Value::num(1234)),
+                    ("workflow_id".into(), Value::num(5678)),
+                    ("head_sha".into(), Value::str("abcdef")),
+                ]),
+            ),
         ])
     }
 
@@ -391,7 +457,11 @@ mod tests {
         assert!(!a.expired);
         let j = a.to_json();
         assert_eq!(j.get("is_firmware"), Some(&Value::Bool(false)));
-        assert!(j.get("note").and_then(|x| x.as_str()).unwrap().contains("不能凭名称"));
+        assert!(j
+            .get("note")
+            .and_then(|x| x.as_str())
+            .unwrap()
+            .contains("不能凭名称"));
     }
 
     #[test]
@@ -400,7 +470,10 @@ mod tests {
         assert!(!a.anonymous_downloadable);
         let b = ArtifactInfo::from_json(&artifact("bundle", false), true);
         assert!(b.anonymous_downloadable, "配置 Token 后可下载");
-        assert!(ArtifactsState::NotDownloadable.has_usable(), "无法下载≠无产物≠查询失败");
+        assert!(
+            ArtifactsState::NotDownloadable.has_usable(),
+            "无法下载≠无产物≠查询失败"
+        );
     }
 
     #[test]
@@ -432,8 +505,10 @@ mod tests {
     #[test]
     fn live_files_excludes_expired() {
         let mut m = ArtifactsModel::not_checked("o/r");
-        m.artifacts.push(ArtifactInfo::from_json(&artifact("live", false), false));
-        m.artifacts.push(ArtifactInfo::from_json(&artifact("old", true), false));
+        m.artifacts
+            .push(ArtifactInfo::from_json(&artifact("live", false), false));
+        m.artifacts
+            .push(ArtifactInfo::from_json(&artifact("old", true), false));
         assert_eq!(m.live_files().len(), 1);
     }
 }

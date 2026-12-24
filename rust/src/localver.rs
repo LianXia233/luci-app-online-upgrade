@@ -334,7 +334,11 @@ pub fn anchor_is_stale(
     let (y, m, d) = build?;
     let four_digit = target.nums.first().copied().unwrap_or(0) >= 1900;
     let build_version = crate::version::from_ymd(
-        if four_digit { y as u64 } else { (y % 100) as u64 },
+        if four_digit {
+            y as u64
+        } else {
+            (y % 100) as u64
+        },
         m,
         d,
     )?;
@@ -521,7 +525,8 @@ pub fn detect_with_target(target: Option<&Version>) -> LocalVersion {
             basis_score: score.min(100),
             evidence,
             advice: if distinct.len() > 1 {
-                "各版本来源不一致，建议写入 /etc/online-upgrade/firmware-version 统一固件版本标记".into()
+                "各版本来源不一致，建议写入 /etc/online-upgrade/firmware-version 统一固件版本标记"
+                    .into()
             } else {
                 String::new()
             },
@@ -536,12 +541,13 @@ pub fn detect_with_target(target: Option<&Version>) -> LocalVersion {
     // 漂移而给 75 分强依据，把同版本误报成「发现新版本」。
     if let (Some(t), Some((y, m, d)), Some(anchor_raw)) = (target, build, upgrade_anchor()) {
         if let Some(anchor) = pick(&anchor_raw) {
-            if let Some(build_version) =
-                anchor_is_stale(&anchor, Some((y, m, d)), Some(t))
-            {
+            if let Some(build_version) = anchor_is_stale(&anchor, Some((y, m, d)), Some(t)) {
                 let stamp = format!("{y}-{m:02}-{d:02}");
                 let mut ev = evidence.clone();
-                ev.push(format!("固件构建日期 {stamp} 与目标版本 {} 一致", t.as_display()));
+                ev.push(format!(
+                    "固件构建日期 {stamp} 与目标版本 {} 一致",
+                    t.as_display()
+                ));
                 ev.push(format!(
                     "升级锚点 {} 早于固件构建日期，判定为插件之外刷机留下的过期记录",
                     anchor.as_display()
@@ -582,7 +588,11 @@ pub fn detect_with_target(target: Option<&Version>) -> LocalVersion {
                     Confidence::Weak
                 };
                 let mut ev = evidence.clone();
-                ev.push(format!("上次成功升级记录 {}：{}", anchor.as_display(), note));
+                ev.push(format!(
+                    "上次成功升级记录 {}：{}",
+                    anchor.as_display(),
+                    note
+                ));
                 return LocalVersion {
                     version: Some(anchor),
                     raw: anchor_raw,
@@ -808,8 +818,7 @@ mod tests {
         // 插件自身版本文件（/usr/share/.../version）绝不能混入这里，
         // 否则会把插件版本当成固件版本。
         assert_eq!(
-            VERSION_FILES[0].0,
-            "/etc/online-upgrade/firmware-version",
+            VERSION_FILES[0].0, "/etc/online-upgrade/firmware-version",
             "专用固件版本标记必须是首选来源"
         );
         // 兼容：新目录下的旧文件名 + 历史旧路径，都要能被识别

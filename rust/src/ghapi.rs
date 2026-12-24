@@ -95,7 +95,11 @@ pub fn parse_repo(input: &str) -> Result<RepoSpec, String> {
     } else if raw.contains('/') {
         let mut segs = raw.split('/').filter(|s| !s.is_empty());
         let o = segs.next().unwrap_or("").to_string();
-        let r = segs.next().unwrap_or("").trim_end_matches(".git").to_string();
+        let r = segs
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(".git")
+            .to_string();
         if segs.next().is_some() {
             return Err("仓库格式不正确（应为 owner/repo 或完整 GitHub URL）".into());
         }
@@ -215,7 +219,10 @@ impl NetClass {
 #[derive(Debug, Clone)]
 pub enum ApiError {
     /// 匿名/令牌额度耗尽，含可重试时间
-    RateLimited { reset_secs: u64, retry_after: Option<u64> },
+    RateLimited {
+        reset_secs: u64,
+        retry_after: Option<u64>,
+    },
     /// 403 但不是限流（私有仓库、SSO、权限不足）
     Forbidden(String),
     NotFound(String),
@@ -248,7 +255,11 @@ impl ApiError {
             ApiError::Forbidden(_) => NetClass::Http403,
             ApiError::NotFound(_) => NetClass::Http404,
             ApiError::ServerError(c, _) => {
-                if *c >= 500 { NetClass::Http5xx } else { NetClass::Unknown }
+                if *c >= 500 {
+                    NetClass::Http5xx
+                } else {
+                    NetClass::Unknown
+                }
             }
             ApiError::Network(c, _) => *c,
             ApiError::BadContent(_) => NetClass::BadContent,
@@ -259,7 +270,10 @@ impl ApiError {
     /// 面向用户的中文解释。绝不携带 Token 或敏感请求头。
     pub fn user_message(&self) -> String {
         match self {
-            ApiError::RateLimited { reset_secs, retry_after } => {
+            ApiError::RateLimited {
+                reset_secs,
+                retry_after,
+            } => {
                 let wait = retry_after.unwrap_or(*reset_secs);
                 format!(
                     "GitHub API 请求受到限流，暂时无法获取最新状态（约 {} 秒后可重试）；已保留上次成功查询的数据",
@@ -293,7 +307,10 @@ impl ApiError {
             ("net_class".into(), Value::str(self.net_class().code())),
             ("message".into(), Value::str(&self.user_message())),
             ("retryable".into(), Value::Bool(self.retryable())),
-            ("is_rate_limited".into(), Value::Bool(self.is_rate_limited())),
+            (
+                "is_rate_limited".into(),
+                Value::Bool(self.is_rate_limited()),
+            ),
             ("has_cached_result".into(), Value::Bool(false)),
         ])
     }
@@ -305,7 +322,10 @@ pub fn classify_reqwest_error(e: &reqwest::Error) -> NetClass {
     if e.is_timeout() {
         return NetClass::Timeout;
     }
-    if s.contains("certificate") || s.contains("tls") || s.contains("ssl") || s.contains("handshake")
+    if s.contains("certificate")
+        || s.contains("tls")
+        || s.contains("ssl")
+        || s.contains("handshake")
     {
         return NetClass::Tls;
     }
@@ -541,7 +561,11 @@ impl Hub {
             let raw = match req.send().await {
                 Ok(r) => r,
                 Err(e) => {
-                    let class = if is_mirror { NetClass::MirrorDown } else { classify_reqwest_error(&e) };
+                    let class = if is_mirror {
+                        NetClass::MirrorDown
+                    } else {
+                        classify_reqwest_error(&e)
+                    };
                     let msg = redact(&e.to_string(), token);
                     let err = ApiError::Network(class, msg);
                     if is_mirror {
@@ -556,10 +580,9 @@ impl Hub {
 
             let rate = RateInfo::from_headers(raw.headers());
             let status = raw.status().as_u16();
-            let body = raw
-                .text()
-                .await
-                .map_err(|e| ApiError::Network(NetClass::BadContent, redact(&e.to_string(), token)))?;
+            let body = raw.text().await.map_err(|e| {
+                ApiError::Network(NetClass::BadContent, redact(&e.to_string(), token))
+            })?;
             let body = redact(&body, token);
 
             // 镜像返回非 2xx 或异常内容时同样回退官方
@@ -574,7 +597,11 @@ impl Hub {
 
         Err(last_err.unwrap_or_else(|| {
             ApiError::Network(
-                if mirror_failed { NetClass::MirrorDown } else { NetClass::OfficialDown },
+                if mirror_failed {
+                    NetClass::MirrorDown
+                } else {
+                    NetClass::OfficialDown
+                },
                 "所有请求线路均失败".into(),
             )
         }))
@@ -592,11 +619,25 @@ impl Hub {
         match status {
             200 | 201 => {
                 if !looks_like_json(&body) {
-                    return Err(ApiError::BadContent("响应不是 JSON（可能是错误页面）".into()));
+                    return Err(ApiError::BadContent(
+                        "响应不是 JSON（可能是错误页面）".into(),
+                    ));
                 }
-                Ok(ApiResponse { status, body, rate, url, deduplicated: false })
+                Ok(ApiResponse {
+                    status,
+                    body,
+                    rate,
+                    url,
+                    deduplicated: false,
+                })
             }
-            304 => Ok(ApiResponse { status, body: String::new(), rate, url, deduplicated: false }),
+            304 => Ok(ApiResponse {
+                status,
+                body: String::new(),
+                rate,
+                url,
+                deduplicated: false,
+            }),
             403 | 429 => {
                 // 严格区分「限流」与「权限」：
                 // remaining=0 / Retry-After 存在 / body 明确含 rate limit → 限流
@@ -624,7 +665,11 @@ impl Hub {
             400 | 422 => Err(ApiError::BadContent(api_msg)),
             500..=599 => Err(ApiError::ServerError(status, api_msg)),
             _ => Err(ApiError::Network(
-                if mirror_failed { NetClass::MirrorDown } else { NetClass::Unknown },
+                if mirror_failed {
+                    NetClass::MirrorDown
+                } else {
+                    NetClass::Unknown
+                },
                 format!("HTTP {status}: {api_msg}"),
             )),
         }
@@ -816,7 +861,10 @@ mod tests {
 
     #[test]
     fn api_error_messages_are_desensitized_and_actionable() {
-        let e = ApiError::RateLimited { reset_secs: 90, retry_after: None };
+        let e = ApiError::RateLimited {
+            reset_secs: 90,
+            retry_after: None,
+        };
         assert!(e.user_message().contains("限流"));
         assert!(e.user_message().contains("已保留上次成功"));
         assert!(e.to_json().get("is_rate_limited").is_some());
@@ -836,9 +884,17 @@ mod tests {
     #[test]
     fn net_class_labels_cover_required_categories() {
         let all = [
-            NetClass::Dns, NetClass::Tcp, NetClass::Tls, NetClass::Timeout,
-            NetClass::Http403, NetClass::Http404, NetClass::Http429, NetClass::Http5xx,
-            NetClass::BadContent, NetClass::RateLimited, NetClass::MirrorDown,
+            NetClass::Dns,
+            NetClass::Tcp,
+            NetClass::Tls,
+            NetClass::Timeout,
+            NetClass::Http403,
+            NetClass::Http404,
+            NetClass::Http429,
+            NetClass::Http5xx,
+            NetClass::BadContent,
+            NetClass::RateLimited,
+            NetClass::MirrorDown,
             NetClass::OfficialDown,
         ];
         for c in all {

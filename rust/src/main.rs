@@ -181,14 +181,9 @@ fn main() {
         }
         "tasks" => {
             let store = taskctl::TaskStore::open();
-            // 没有 running/paused 任务时复位残留阶段（例如进程被强杀后）。
-            let active = store
-                .tasks()
-                .iter()
-                .any(|t| matches!(t.state.as_str(), taskctl::ST_RUNNING | taskctl::ST_PAUSED));
-            if !active {
-                status::clear_task_stage();
-            }
+            // TaskStore::open() 已按操作锁存活状态收敛孤儿任务；这里只在
+            // 仍有未收敛的活跃记录但进程不存在时清理陈旧阶段，保留终态。
+            status::clear_stale_task_stage(taskctl::task_process_alive());
             println!("{}", store.to_json().dump());
             0
         }
@@ -211,10 +206,9 @@ fn main() {
                             0
                         };
                         // 删掉最后一个任务后，把状态文件从「下载中/已下载」复位。
-                        let active = store
-                            .tasks()
-                            .iter()
-                            .any(|x| matches!(x.state.as_str(), taskctl::ST_RUNNING | taskctl::ST_PAUSED));
+                        let active = store.tasks().iter().any(|x| {
+                            matches!(x.state.as_str(), taskctl::ST_RUNNING | taskctl::ST_PAUSED)
+                        });
                         if !active {
                             status::clear_task_stage();
                         }

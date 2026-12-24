@@ -29,7 +29,6 @@ pub const FIRMWARE_FILE: &str = "/tmp/firmware.img.gz";
 /// 下载完成标记（校验后写入）。
 pub const FIRMWARE_TS: &str = "/tmp/firmware.img.gz.ts";
 /// 断点续传侧车文件。
-pub const FIRMWARE_PARTS: &str = "/tmp/firmware.img.gz.parts.json";
 /// 闪存中保留的历史记录条数上限。
 pub const MAX_TASKS: usize = 30;
 
@@ -400,13 +399,22 @@ impl TaskStore {
                     cleanup_plugin_artifacts();
                     continue; // 已完成下载与安装，删掉记录
                 }
-                t.finish(ST_FAILED, "任务进程已退出（可能被中断），请重新发起插件更新");
+                t.finish(
+                    ST_ABORTED,
+                    "插件任务进程意外退出，安装包断点已保留，可重新发起续传",
+                );
                 keep.push(t);
                 continue;
             }
-            // 固件下载：半成品无法可靠续传（缺少完成标记），直接清理后标失败。
-            cleanup_firmware_artifacts();
-            t.finish(ST_FAILED, "下载进程已退出（可能被中断），临时文件已清理，请重新开始下载");
+            // 固件分段断点按完成块和块内偏移持久化；意外退出不再清盘。
+            if t.total > 0 && t.done >= t.total && std::path::Path::new(FIRMWARE_TS).exists() {
+                t.finish(ST_DONE, "下载与哈希校验已完成（安装流程曾中断）");
+            } else {
+                t.finish(
+                    ST_ABORTED,
+                    "下载进程意外退出，断点已保留，重新下载将自动续传",
+                );
+            }
             keep.push(t);
         }
         self.tasks = keep;
@@ -552,6 +560,10 @@ pub fn cleanup_plugin_artifacts() -> usize {
     removed
 }
 
+pub fn task_process_alive() -> bool {
+    task_alive()
+}
+
 /// 锁文件里的 pid 是否仍存活；锁不存在、内容损坏或进程已退出都算“无人执”。
 fn task_alive() -> bool {
     let text = match fs::read_to_string(LOCK_FILE) {
@@ -567,17 +579,6 @@ fn task_alive() -> bool {
         return false;
     }
     std::path::Path::new(&format!("/proc/{pid}")).exists()
-}
-
-/// 清理固件下载的临时产物（镜像 / 完成标记 / 续传记录）。
-pub fn cleanup_firmware_artifacts() -> usize {
-    let mut n = 0;
-    for p in [FIRMWARE_FILE, FIRMWARE_TS, FIRMWARE_PARTS] {
-        if fs::remove_file(p).is_ok() {
-            n += 1;
-        }
-    }
-    n
 }
 
 pub fn should_purge(tasks: &[Task]) -> bool {
@@ -719,14 +720,20 @@ impl DownloadControl {
         Arc::clone(&self.speed)
     }
 
-    /// 最近一次测得的吞吐量（字节/秒）。
-    pub fn current_speed(&self) -> u64 {
-        self.speed.load(Ordering::Relaxed)
-    }
-
     /// 当前运行状态。
     pub fn state(&self) -> RunState {
         self.rx.borrow().clone()
+    }
+
+    /// 测试专用：绕过全局控制文件，注入独立的 watch 通道。
+    #[cfg(test)]
+    pub(crate) fn for_test(tx: watch::Sender<RunState>, rx: watch::Receiver<RunState>) -> Self {
+        Self {
+            tx,
+            rx,
+            speed: Arc::new(AtomicU64::new(0)),
+            watcher: None,
+        }
     }
 }
 
@@ -782,8 +789,8 @@ mod tests {
     fn plugin_kind_roundtrip_and_legacy_default() {
         let p = tmp("kind");
         let mut s = TaskStore::with_path(&p);
-        let plugin = Task::new("pkg.apk", "https://example.test/pkg.apk", 10)
-            .with_kind(KIND_PLUGIN);
+        let plugin =
+            Task::new("pkg.apk", "https://example.test/pkg.apk", 10).with_kind(KIND_PLUGIN);
         let id = plugin.id.clone();
         s.upsert(plugin);
         s.save().unwrap();
@@ -811,8 +818,8 @@ mod tests {
         old_fw.created = 100;
         old_fw.finish(ST_DONE, "");
         s.upsert(old_fw);
-        let mut old_plugin = Task::new("plugin-old.apk", "https://example.test/p", 10)
-            .with_kind(KIND_PLUGIN);
+        let mut old_plugin =
+            Task::new("plugin-old.apk", "https://example.test/p", 10).with_kind(KIND_PLUGIN);
         old_plugin.created = 200;
         old_plugin.finish(ST_FAILED, "old");
         s.upsert(old_plugin);

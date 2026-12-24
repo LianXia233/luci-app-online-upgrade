@@ -41,7 +41,10 @@ impl ProbeResult {
             ("retryable".into(), Value::Bool(self.retryable)),
             ("from_cache".into(), Value::Bool(self.from_cache)),
             ("last_success_at".into(), Value::num(self.last_success_at)),
-            ("last_success_local".into(), Value::str(&cache::human_ts(self.last_success_at))),
+            (
+                "last_success_local".into(),
+                Value::str(&cache::human_ts(self.last_success_at)),
+            ),
             ("stale".into(), Value::Bool(self.stale)),
             (
                 "rate_remaining".into(),
@@ -124,7 +127,11 @@ pub async fn probe(hub: &Hub, force: bool) -> ProbeResult {
                 stale: false,
                 rate_remaining: None,
             };
-            let status = if e.is_rate_limited() { "rate_limited" } else { "error" };
+            let status = if e.is_rate_limited() {
+                "rate_limited"
+            } else {
+                "error"
+            };
             let mut env = cache::preserve_on_failure(NETWORK_FILE, status, &e.user_message());
             env.payload = model::replace_api(env.payload.clone(), &ApiMeta::from_error(&e, &env));
             (env, r)
@@ -135,13 +142,25 @@ pub async fn probe(hub: &Hub, force: bool) -> ProbeResult {
 }
 
 fn result_from_cache(env: &Envelope, target: &str) -> ProbeResult {
-    let p = env.payload.get("probe").cloned().unwrap_or(Value::Obj(vec![]));
+    let p = env
+        .payload
+        .get("probe")
+        .cloned()
+        .unwrap_or(Value::Obj(vec![]));
     let class = NetClass::from_code(p.get("class").and_then(|v| v.as_str()).unwrap_or("unknown"));
     ProbeResult {
         target: target.to_string(),
         class,
-        label: p.get("label").and_then(|v| v.as_str()).unwrap_or(class.label()).to_string(),
-        detail: p.get("detail").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        label: p
+            .get("label")
+            .and_then(|v| v.as_str())
+            .unwrap_or(class.label())
+            .to_string(),
+        detail: p
+            .get("detail")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         http_status: p.get("http_status").and_then(|v| v.as_u64()).unwrap_or(0),
         latency_ms: p.get("latency_ms").and_then(|v| v.as_u64()).unwrap_or(0),
         retryable: matches!(p.get("retryable"), Some(Value::Bool(true))),
@@ -262,10 +281,20 @@ mod tests {
     #[test]
     fn net_class_codes_roundtrip() {
         for c in [
-            NetClass::Dns, NetClass::Tcp, NetClass::Tls, NetClass::Timeout,
-            NetClass::Http403, NetClass::Http404, NetClass::Http429, NetClass::Http5xx,
-            NetClass::BadContent, NetClass::RateLimited, NetClass::MirrorDown,
-            NetClass::OfficialDown, NetClass::Ok, NetClass::Unknown,
+            NetClass::Dns,
+            NetClass::Tcp,
+            NetClass::Tls,
+            NetClass::Timeout,
+            NetClass::Http403,
+            NetClass::Http404,
+            NetClass::Http429,
+            NetClass::Http5xx,
+            NetClass::BadContent,
+            NetClass::RateLimited,
+            NetClass::MirrorDown,
+            NetClass::OfficialDown,
+            NetClass::Ok,
+            NetClass::Unknown,
         ] {
             assert_eq!(NetClass::from_code(c.code()), c);
         }
@@ -281,8 +310,14 @@ mod tests {
             connect_timeout: 12,
         };
         let j = policy_json(&cfg);
-        assert_eq!(j.get("tls_verification_disabled"), Some(&Value::Bool(false)));
-        assert_eq!(j.get("token_exposed_to_frontend"), Some(&Value::Bool(false)));
+        assert_eq!(
+            j.get("tls_verification_disabled"),
+            Some(&Value::Bool(false))
+        );
+        assert_eq!(
+            j.get("token_exposed_to_frontend"),
+            Some(&Value::Bool(false))
+        );
         assert_eq!(j.get("api_via_proxy"), Some(&Value::Bool(false)));
         assert!(!j.dump().contains("ghp_SECRET"), "策略输出不得包含 Token");
     }

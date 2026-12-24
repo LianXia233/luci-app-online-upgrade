@@ -6,7 +6,7 @@
 // 只描述「正式发布信息」；Release 不存在绝不直接判定仓库没有固件。
 
 use crate::cache::{self, Envelope, RELEASES_FILE, TTL_RELEASES};
-use crate::firmware::{from_release_asset, FirmwareFile, FileKind};
+use crate::firmware::{from_release_asset, FileKind, FirmwareFile};
 use crate::ghapi::{api_url, ApiError, Hub, RepoSpec};
 use crate::json::Value;
 use crate::model::{self, ApiMeta};
@@ -15,8 +15,15 @@ pub const MODEL: &str = "releases";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleasesState {
-    NotChecked, Querying, HasStable, OnlyPrerelease, HasDraft, None,
-    ApiFailed, RateLimited, Unknown,
+    NotChecked,
+    Querying,
+    HasStable,
+    OnlyPrerelease,
+    HasDraft,
+    None,
+    ApiFailed,
+    RateLimited,
+    Unknown,
 }
 
 impl ReleasesState {
@@ -61,7 +68,10 @@ impl ReleasesState {
     }
     /// 是否存在任何可用的发布信息（供诊断层只读判断）
     pub fn has_any(self) -> bool {
-        matches!(self, ReleasesState::HasStable | ReleasesState::OnlyPrerelease | ReleasesState::HasDraft)
+        matches!(
+            self,
+            ReleasesState::HasStable | ReleasesState::OnlyPrerelease | ReleasesState::HasDraft
+        )
     }
 }
 
@@ -113,21 +123,41 @@ impl ReleaseInfo {
             ("id".into(), Value::num(self.id)),
             ("tag_name".into(), Value::str(&self.tag_name)),
             ("name".into(), Value::str(&self.name)),
-            ("target_commitish".into(), Value::str(&self.target_commitish)),
+            (
+                "target_commitish".into(),
+                Value::str(&self.target_commitish),
+            ),
             ("draft".into(), Value::Bool(self.draft)),
             ("prerelease".into(), Value::Bool(self.prerelease)),
-            ("body".into(), Value::str(&self.body.chars().take(4000).collect::<String>())),
+            (
+                "body".into(),
+                Value::str(&self.body.chars().take(4000).collect::<String>()),
+            ),
             ("created_at".into(), Value::str(&self.created_at)),
-            ("created_at_local".into(), Value::str(&crate::github::utc_to_local(&self.created_at))),
+            (
+                "created_at_local".into(),
+                Value::str(&crate::github::utc_to_local(&self.created_at)),
+            ),
             ("published_at".into(), Value::str(&self.published_at)),
-            ("published_at_local".into(), Value::str(&crate::github::utc_to_local(&self.published_at))),
+            (
+                "published_at_local".into(),
+                Value::str(&crate::github::utc_to_local(&self.published_at)),
+            ),
             ("updated_at".into(), Value::str(&self.updated_at)),
             ("html_url".into(), Value::str(&self.html_url)),
-            ("assets".into(), Value::Arr(self.assets.iter().map(|a| a.to_json()).collect())),
+            (
+                "assets".into(),
+                Value::Arr(self.assets.iter().map(|a| a.to_json()).collect()),
+            ),
             ("asset_count".into(), Value::num(self.assets.len() as u64)),
             (
                 "firmware_candidates".into(),
-                Value::num(self.assets.iter().filter(|a| a.kind.is_flashable_candidate()).count() as u64),
+                Value::num(
+                    self.assets
+                        .iter()
+                        .filter(|a| a.kind.is_flashable_candidate())
+                        .count() as u64,
+                ),
             ),
         ])
     }
@@ -216,7 +246,10 @@ impl ReleasesModel {
                 "releases".into(),
                 Value::Arr(self.releases.iter().map(|r| r.to_json()).collect()),
             ),
-            ("release_count".into(), Value::num(self.releases.len() as u64)),
+            (
+                "release_count".into(),
+                Value::num(self.releases.len() as u64),
+            ),
             (
                 "latest".into(),
                 match self.releases.first() {
@@ -239,7 +272,14 @@ impl ReleasesModel {
                 ),
             ),
         ];
-        model::frame(MODEL, self.state.code(), &self.label, data, &self.meta, self.ttl)
+        model::frame(
+            MODEL,
+            self.state.code(),
+            &self.label,
+            data,
+            &self.meta,
+            self.ttl,
+        )
     }
 
     pub async fn refresh(hub: &Hub, repo: &RepoSpec, force: bool) -> ReleasesModel {
@@ -272,7 +312,11 @@ impl ReleasesModel {
             }
             Err(e) => {
                 crate::logline!("[releases] 查询失败: {} ({})", e.code(), e.user_message());
-                let status = if e.is_rate_limited() { "rate_limited" } else { "error" };
+                let status = if e.is_rate_limited() {
+                    "rate_limited"
+                } else {
+                    "error"
+                };
                 let mut env = cache::preserve_on_failure(RELEASES_FILE, status, &e.user_message());
                 let meta = ApiMeta::from_error(&e, &env);
                 env.payload = model::replace_api(env.payload.clone(), &meta);
@@ -287,9 +331,9 @@ impl ReleasesModel {
     async fn query(hub: &Hub, repo: &RepoSpec) -> Result<ReleasesModel, ApiError> {
         let url = api_url(repo, "releases?per_page=30");
         let (v, rate) = hub.get_json(&url).await?;
-        let arr = v.as_arr().ok_or_else(|| {
-            ApiError::BadContent("Releases 接口返回的不是数组".into())
-        })?;
+        let arr = v
+            .as_arr()
+            .ok_or_else(|| ApiError::BadContent("Releases 接口返回的不是数组".into()))?;
         let releases: Vec<ReleaseInfo> = arr.iter().map(ReleaseInfo::from_json).collect();
 
         let state = if releases.is_empty() {
@@ -309,15 +353,21 @@ impl ReleasesModel {
             .filter(|a| a.kind.is_flashable_candidate())
             .count();
         let detail = match state {
-            ReleasesState::None =>
-                "该仓库目前没有公开 Release；这不代表 Actions 没有构建产物".to_string(),
-            ReleasesState::HasDraft =>
-                format!("发现 {} 个 Draft（匿名查询通常看不到 Draft，需 Token 权限）", releases.len()),
-            ReleasesState::OnlyPrerelease =>
-                format!("发现 {} 个预发布 Release，暂无正式发布", releases.len()),
+            ReleasesState::None => {
+                "该仓库目前没有公开 Release；这不代表 Actions 没有构建产物".to_string()
+            }
+            ReleasesState::HasDraft => format!(
+                "发现 {} 个 Draft（匿名查询通常看不到 Draft，需 Token 权限）",
+                releases.len()
+            ),
+            ReleasesState::OnlyPrerelease => {
+                format!("发现 {} 个预发布 Release，暂无正式发布", releases.len())
+            }
             ReleasesState::HasStable => format!(
                 "发现 {} 个 Release（共 {} 个资产，其中 {} 个识别为固件候选）",
-                releases.len(), total_assets, fw
+                releases.len(),
+                total_assets,
+                fw
             ),
             _ => "Release 状态未知".into(),
         };
@@ -335,7 +385,10 @@ impl ReleasesModel {
 
     /// 供兼容性模型读取：所有 Release 资产（不做筛选）。
     pub fn all_assets(&self) -> Vec<FirmwareFile> {
-        self.releases.iter().flat_map(|r| r.assets.iter().cloned()).collect()
+        self.releases
+            .iter()
+            .flat_map(|r| r.assets.iter().cloned())
+            .collect()
     }
 
     /// 供诊断层只读判断：是否有校验文件（sha256sums 等）。
@@ -361,7 +414,11 @@ trait IfEmpty {
 }
 impl IfEmpty for String {
     fn if_empty(self, fallback: &str) -> String {
-        if self.is_empty() { fallback.to_string() } else { self }
+        if self.is_empty() {
+            fallback.to_string()
+        } else {
+            self
+        }
     }
 }
 
@@ -376,17 +433,25 @@ mod tests {
             ("name".into(), Value::str(tag)),
             ("draft".into(), Value::Bool(draft)),
             ("prerelease".into(), Value::Bool(pre)),
-            ("html_url".into(), Value::str("https://github.com/o/r/releases/tag/t")),
+            (
+                "html_url".into(),
+                Value::str("https://github.com/o/r/releases/tag/t"),
+            ),
             (
                 "assets".into(),
                 Value::Arr(
                     assets
                         .iter()
-                        .map(|n| Value::Obj(vec![
-                            ("name".into(), Value::str(n)),
-                            ("size".into(), Value::num(76_000_000)),
-                            ("browser_download_url".into(), Value::str("https://example/x.bin")),
-                        ]))
+                        .map(|n| {
+                            Value::Obj(vec![
+                                ("name".into(), Value::str(n)),
+                                ("size".into(), Value::num(76_000_000)),
+                                (
+                                    "browser_download_url".into(),
+                                    Value::str("https://example/x.bin"),
+                                ),
+                            ])
+                        })
                         .collect(),
                 ),
             ),
@@ -410,7 +475,10 @@ mod tests {
     fn no_release_does_not_claim_no_firmware() {
         let m = ReleasesModel::not_checked("o/r");
         let j = m.to_json();
-        assert!(j.get("no_firmware").is_none(), "Release 模型不得断言固件缺失");
+        assert!(
+            j.get("no_firmware").is_none(),
+            "Release 模型不得断言固件缺失"
+        );
         assert!(j.get("compatibility").is_none());
         assert!(j.get("artifacts").is_none());
     }
@@ -421,10 +489,21 @@ mod tests {
             "v1",
             false,
             false,
-            &["fw-sysupgrade.bin", "sha256sums", "openwrt-sdk.tar.xz", "build.log"],
+            &[
+                "fw-sysupgrade.bin",
+                "sha256sums",
+                "openwrt-sdk.tar.xz",
+                "build.log",
+            ],
         ));
         assert_eq!(r.assets.len(), 4);
-        assert_eq!(r.assets.iter().filter(|a| a.kind.is_flashable_candidate()).count(), 1);
+        assert_eq!(
+            r.assets
+                .iter()
+                .filter(|a| a.kind.is_flashable_candidate())
+                .count(),
+            1
+        );
         assert!(r.assets.iter().any(|a| a.kind == FileKind::Checksum));
         assert!(r.assets.iter().any(|a| a.kind == FileKind::Sdk));
     }
@@ -432,10 +511,20 @@ mod tests {
     #[test]
     fn all_assets_exposed_for_compat_model() {
         let mut m = ReleasesModel::not_checked("o/r");
-        m.releases.push(ReleaseInfo::from_json(&release("v1", false, false, &["a.bin", "b.img.gz"])));
+        m.releases.push(ReleaseInfo::from_json(&release(
+            "v1",
+            false,
+            false,
+            &["a.bin", "b.img.gz"],
+        )));
         assert_eq!(m.all_assets().len(), 2);
         assert!(!m.has_checksum_asset());
-        m.releases.push(ReleaseInfo::from_json(&release("v2", false, false, &["sha256sums"])));
+        m.releases.push(ReleaseInfo::from_json(&release(
+            "v2",
+            false,
+            false,
+            &["sha256sums"],
+        )));
         assert!(m.has_checksum_asset());
     }
 

@@ -71,7 +71,12 @@ impl ApiMeta {
 
     pub fn from_error(e: &ApiError, env: &Envelope) -> ApiMeta {
         ApiMeta {
-            status: if e.is_rate_limited() { "rate_limited" } else { "error" }.into(),
+            status: if e.is_rate_limited() {
+                "rate_limited"
+            } else {
+                "error"
+            }
+            .into(),
             error: e.user_message(),
             queried_at: env.fetched_at,
             last_success_at: env.last_success_at,
@@ -120,7 +125,10 @@ pub fn frame(
     pairs.extend(data);
     pairs.push(("api".into(), meta.to_json()));
     pairs.push(("ttl".into(), Value::num(ttl)));
-    pairs.push(("age_secs".into(), Value::num(crate::cache::now().saturating_sub(meta.queried_at))));
+    pairs.push((
+        "age_secs".into(),
+        Value::num(crate::cache::now().saturating_sub(meta.queried_at)),
+    ));
     Value::Obj(pairs)
 }
 
@@ -142,7 +150,14 @@ pub fn replace_api(value: Value, meta: &ApiMeta) -> Value {
             }
             Value::Obj(pairs)
         }
-        other => frame("unknown", "unknown", "未知", vec![("raw".into(), other)], meta, ttl),
+        other => frame(
+            "unknown",
+            "unknown",
+            "未知",
+            vec![("raw".into(), other)],
+            meta,
+            ttl,
+        ),
     }
 }
 
@@ -162,14 +177,20 @@ mod tests {
         );
         assert_eq!(v.get("model").and_then(|x| x.as_str()), Some("actions"));
         assert_eq!(v.get("state").and_then(|x| x.as_str()), Some("building"));
-        assert_eq!(v.get("state_label").and_then(|x| x.as_str()), Some("正在编译"));
+        assert_eq!(
+            v.get("state_label").and_then(|x| x.as_str()),
+            Some("正在编译")
+        );
         assert_eq!(v.get("run_id").and_then(|x| x.as_u64()), Some(42));
     }
 
     #[test]
     fn error_meta_marks_stale_and_cached() {
         let env = Envelope::fresh(Value::Obj(vec![]), "ok");
-        let e = ApiError::RateLimited { reset_secs: 60, retry_after: None };
+        let e = ApiError::RateLimited {
+            reset_secs: 60,
+            retry_after: None,
+        };
         let m = ApiMeta::from_error(&e, &env);
         assert_eq!(m.status, "rate_limited");
         assert!(m.stale);

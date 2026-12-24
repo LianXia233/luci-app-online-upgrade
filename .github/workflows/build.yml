@@ -41,6 +41,7 @@ jobs:
           tpl="root/usr/share/ucode/luci/template/online-upgrade/main.ut"
           js_ver=$(grep -o 'app\.js?v=[0-9A-Za-z._-]*' "$tpl" | head -1 | sed 's/.*v=/v/')
           css_ver=$(grep -o 'style.css?v=[0-9A-Za-z._-]*' "$tpl" | head -1 | sed 's/.*v=/v/')
+          icons_ver=$(grep -o 'icons.js?v=[0-9A-Za-z._-]*' "$tpl" | head -1 | sed 's/.*v=/v/')
           echo "PKG_VERSION=$pkg_ver PKG_RELEASE=$pkg_rel Cargo=$cargo_ver app.js=$js_ver style.css=$css_ver"
           fail=0
           [ -n "$pkg_ver" ] || { echo "PKG_VERSION 为空" >&2; fail=1; }
@@ -48,15 +49,39 @@ jobs:
           [ "$pkg_ver" = "$cargo_ver" ] || { echo "rust/Cargo.toml 版本与 PKG_VERSION 不一致" >&2; fail=1; }
           [ "v$pkg_ver" = "$js_ver" ] || { echo "main.ut 中 app.js?v= 与 PKG_VERSION 不一致" >&2; fail=1; }
           [ "v$pkg_ver" = "$css_ver" ] || { echo "main.ut 中 style.css?v= 与 PKG_VERSION 不一致" >&2; fail=1; }
+          [ "v$pkg_ver" = "$icons_ver" ] || { echo "main.ut 中 icons.js?v= 与 PKG_VERSION 不一致" >&2; fail=1; }
           [ "$fail" -eq 0 ] || exit 1
           echo "version=$pkg_ver" >> "$GITHUB_OUTPUT"
           echo "pkg_release=$pkg_rel" >> "$GITHUB_OUTPUT"
           echo "tag=v$pkg_ver" >> "$GITHUB_OUTPUT"
 
+      - name: UI structure and dynamic SVG smoke tests
+        run: python3 tests/ui_static_check.py
+
+  # ---------- 0b. Rust 单元测试门禁：跨架构编译与发布前必须通过 ----------
+  rust-test:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      - name: Run Rust tests
+        working-directory: rust
+        run: cargo test --locked
+
   # ---------- 1. Rust 后端：交叉编译两个目标架构 ----------
   rust:
     runs-on: ubuntu-latest
-    needs: verify
+    needs: [verify, rust-test]
     strategy:
       matrix:
         include:

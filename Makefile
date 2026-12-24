@@ -7,7 +7,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-online-upgrade
-PKG_VERSION:=2.6.17
+PKG_VERSION:=2.7.0
 PKG_RELEASE:=1
 
 PKG_MAINTAINER:=gooyjq <gooyjq@users.noreply.github.com>
@@ -94,6 +94,8 @@ define Package/luci-app-online-upgrade/install
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/online-upgrade
 	$(INSTALL_DATA) ./root/www/luci-static/resources/online-upgrade/app.js \
 		$(1)/www/luci-static/resources/online-upgrade/app.js
+	$(INSTALL_DATA) ./root/www/luci-static/resources/online-upgrade/icons.js \
+		$(1)/www/luci-static/resources/online-upgrade/icons.js
 	$(INSTALL_DATA) ./root/www/luci-static/resources/online-upgrade/style.css \
 		$(1)/www/luci-static/resources/online-upgrade/style.css
 endef

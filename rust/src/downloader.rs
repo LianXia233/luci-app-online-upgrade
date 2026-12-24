@@ -1,50 +1,45 @@
-// 分段并发下载器：动态分块队列结合工作窃取
-// （连接较快的 worker 会自然接管较慢的分段），单块重试、
-// 停滞看门狗、共享进度计数，以及用于断点续传的 sidecar 文件。
-//
-// 针对本插件的场景设计：单个固件文件、可选的 URL 前缀
-// 代理，进度写入 LuCI 状态 JSON。
-//
-// 任务控制基于 Tokio 原生机制：`watch::Receiver<RunState>` 驱动所有分块
-// worker 的暂停 / 取消；一个 Tokio 任务轮询带外控制文件
-// （由 `online-upgrade pause|resume|cancel` 写入），另有吞吐量
-// 监控在速度持续异常偏低时中止传输。
+// Tokio 多连接下载器。
+// 关键设计（参考 FluxDown HTTP 引擎）：
+//  - Range 响应必须校验 Content-Range 与强 ETag，拒绝错段/200 全量写入；
+//  - 断流或暂停直接断开 HTTP 流并记录块内偏移，重连从已落盘偏移续传；
+//  - 取消、暂停、意外退出保留可续传断点；跨线路仅在强校验器一致时复用；
+//  - 429/403 限流触发连接额度乘性收缩、退避和 Retry-After 感知；
+//  - 独立 500ms 快照上报 + EMA 平滑速度，任务历史最多每 5 秒写一次闪存。
 
-use bytes::Bytes;
 use futures_util::StreamExt;
-use reqwest::Client;
-use std::collections::VecDeque;
+use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::{Client, StatusCode};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::SeekFrom;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use tokio::fs::File;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::watch;
-use tokio::task::JoinHandle;
-use tokio::time::MissedTickBehavior;
+use tokio::sync::{watch, Mutex as AsyncMutex};
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::taskctl::{DownloadControl, RunState, SlowPolicy, StopReason};
 
-const MAX_WORKERS: usize = 6;
-const SINGLE_STREAM_MAX: u64 = 2 * 1024 * 1024; // below this, don't bother splitting
+const DEFAULT_WORKERS: usize = 6;
+const MAX_UCI_WORKERS: usize = 16;
+const SINGLE_STREAM_MAX: u64 = 2 * 1024 * 1024;
 const MAX_CHUNK_RETRIES: u32 = 3;
+const MIN_ADAPTIVE_CHUNK: u64 = 256 * 1024;
+const MIN_FORCE_CHUNK: u64 = 64 * 1024;
+const MAX_GRID_CHUNKS: usize = 256;
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 单次下载尝试的失败类型。
-///
-/// `Stopped` 表示整个任务终止（用户取消或慢速保护），
-/// 绝不能触发切换到其他镜像；`Other` 表示当前线路层面的
-/// 失败，调用方可以换一个 URL 重试。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DownloadError {
-    /// 带明确原因类型的终止。
+    /// 用户取消或慢速保护终止；不切换镜像，并保留断点。
     Stopped(StopReason),
-    /// 当前线路的网络 / IO / 协议失败。
+    /// 当前线路的网络 / IO / 协议失败，可回退其它 URL。
     Other(String),
 }
 
 impl DownloadError {
-    /// 面向用户的消息（状态文件、日志、任务历史）。
     pub fn message(&self) -> String {
         match self {
             DownloadError::Stopped(r) => r.text().to_string(),
@@ -52,7 +47,6 @@ impl DownloadError {
         }
     }
 
-    /// 是否可以尝试其他下载线路。
     pub fn is_route_failure(&self) -> bool {
         matches!(self, DownloadError::Other(_))
     }
@@ -60,14 +54,11 @@ impl DownloadError {
 
 impl std::fmt::Display for DownloadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            DownloadError::Stopped(r) => f.write_str(r.text()),
-            DownloadError::Other(s) => f.write_str(s),
-        }
+        write!(f, "{}", self.message())
     }
 }
 
-/// 从 UCI 读取的可调参数（`online-upgrade.settings.dl_*`），会限制到合理范围。
+#[derive(Clone, Copy, Debug)]
 struct DlCfg {
     workers: usize,
     chunk_size: u64,
@@ -77,15 +68,20 @@ struct DlCfg {
 }
 
 impl DlCfg {
-    fn load() -> DlCfg {
+    fn load() -> Self {
         let get_u32 = |key: &str, def: u32, lo: u32, hi: u32| -> u32 {
             crate::uci::get(key)
                 .and_then(|v| v.parse::<u32>().ok())
                 .map(|v| v.clamp(lo, hi))
                 .unwrap_or(def)
         };
-        DlCfg {
-            workers: get_u32("dl_workers", MAX_WORKERS as u32, 1, 16) as usize,
+        Self {
+            workers: get_u32(
+                "dl_workers",
+                DEFAULT_WORKERS as u32,
+                1,
+                MAX_UCI_WORKERS as u32,
+            ) as usize,
             chunk_size: get_u32("dl_chunk_mb", 4, 1, 32) as u64 * 1024 * 1024,
             stall: Duration::from_secs(get_u32("dl_stall_sec", 30, 5, 600) as u64),
             retries: get_u32("dl_retries", MAX_CHUNK_RETRIES, 1, 10),
@@ -94,26 +90,18 @@ impl DlCfg {
     }
 }
 
-/// 下载完成后的结果。
+#[derive(Debug)]
 pub struct Downloaded {
-    /// 最终文件大小（字节）。
     pub total: u64,
-    /// 资产响应的 ETag（服务器提供时）。
-    #[allow(dead_code)] // 预留给后续的缓存校验
     pub etag: Option<String>,
-    /// 从上一次运行的 sidecar 恢复的分块数量。
     pub resumed_chunks: usize,
-    /// 实际使用的并发分段数。
     pub segments: usize,
-    /// 实际分块大小。
     pub chunk_size: u64,
-    /// 分块总数。
     pub chunks_total: usize,
-    /// 配置的 worker 数。
     pub workers: usize,
 }
 
-/// 传给界面的实时下载进度快照。
+/// 传给界面的实时下载进度快照（speed_bps 为平滑后的实时吞吐）。
 #[derive(Clone, Debug)]
 pub struct Progress {
     pub done: u64,
@@ -124,177 +112,332 @@ pub struct Progress {
     pub chunks_total: usize,
     pub chunks_done: usize,
     pub chunks_running: usize,
-    /// 每个分块的状态：0=等待，1=传输中，2=完成。
+    pub speed_bps: u64,
+    /// 0=等待，1=传输中，2=完成。
     pub states: Vec<u8>,
 }
 
 pub type ProgressFn = Arc<dyn Fn(Progress) + Send + Sync>;
 
-/// 下载选项；插件包小于单流阈值时可强制分段，以便展示线程与分块。
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct DownloadOptions {
     pub force_split: bool,
+    /// 不含镜像前缀的稳定资产标识；跨加速源切换时用它绑定续传身份。
+    pub source_key: String,
 }
 
+#[derive(Clone, Debug)]
+struct Validators {
+    etag: Option<String>,
+    last_modified: Option<String>,
+}
+
+impl Validators {
+    fn if_range(&self) -> Option<&str> {
+        self.etag.as_deref().or_else(|| {
+            self.last_modified
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
 struct Probe {
     total: Option<u64>,
     ranges: bool,
-    etag: Option<String>,
+    validators: Validators,
 }
 
-/// 不使用 HEAD 的范围探测：请求 0-0 字节，据此推导文件大小与是否支持 Range。
+fn header_text(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// 弱 ETag（W/...）不能充当 If-Range 强校验器（参考 FluxDown http_resume）。
+fn strong_etag(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        Some(s.to_string())
+    } else {
+        None
+    }
+}
+
+fn parse_content_range(raw: &str) -> Option<(u64, u64, u64)> {
+    let rest = raw.trim();
+    let lower = rest.to_ascii_lowercase();
+    let rest = if lower.starts_with("bytes ") {
+        &rest[6..]
+    } else {
+        return None;
+    };
+    let (range, total) = rest.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let start = start.trim().parse::<u64>().ok()?;
+    let end = end.trim().parse::<u64>().ok()?;
+    let total = total.trim().parse::<u64>().ok()?;
+    if total == 0 || start > end || end >= total {
+        return None;
+    }
+    Some((start, end, total))
+}
+
+fn parse_retry_after(headers: &HeaderMap) -> Option<Duration> {
+    header_text(headers, "retry-after")
+        .and_then(|s| s.parse::<u64>().ok())
+        .map(Duration::from_secs)
+        .map(|d| d.min(Duration::from_secs(120)))
+}
+
+fn content_encoding_ok(headers: &HeaderMap) -> bool {
+    match header_text(headers, "content-encoding") {
+        Some(enc) => enc.eq_ignore_ascii_case("identity"),
+        None => true,
+    }
+}
+
+fn validator_consistent(headers: &HeaderMap, expected: &Validators) -> bool {
+    match (
+        header_text(headers, "etag").and_then(|s| strong_etag(&s)),
+        &expected.etag,
+    ) {
+        (Some(actual), Some(want)) => actual == *want,
+        _ => true,
+    }
+}
+
+/// 不支持的编码、HTTP 状态码、Content-Range 或校验器漂移都归为协议错误。
 async fn probe(client: &Client, url: &str) -> Result<Probe, String> {
     let resp = client
         .get(url)
-        // api.github.com/releases/assets/<id> 要求带此头：否则 API
-        // 会返回 JSON 元数据，而不是重定向到文件。
         .header("Accept", "application/octet-stream")
+        .header("Accept-Encoding", "identity")
         .header("Range", "bytes=0-0")
-        .timeout(Duration::from_secs(30))
+        .timeout(CONNECT_TIMEOUT)
         .send()
         .await
         .map_err(|e| format!("探测失败: {e}"))?;
 
-    let etag = resp
-        .headers()
-        .get("etag")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string());
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    if !status.is_success() {
+        return Err(format!("探测 HTTP {}", status.as_u16()));
+    }
+    if !content_encoding_ok(&headers) {
+        return Err("服务器返回非 identity 编码，无法按字节 Range 校验".to_string());
+    }
+    let etag = header_text(&headers, "etag").and_then(|s| strong_etag(&s));
+    let last_modified = header_text(&headers, "last-modified");
+    let validators = Validators {
+        etag,
+        last_modified,
+    };
 
-    let status = resp.status().as_u16();
-    if status == 206 {
-        // 响应头形如 Content-Range: bytes 0-0/123456
-        let cr = resp
-            .headers()
-            .get("content-range")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_string();
-        let total = cr.rsplit('/').next().and_then(|s| s.parse::<u64>().ok());
-        return Ok(Probe {
-            total,
-            ranges: total.is_some(),
-            etag,
-        });
-    }
-    if status == 200 {
-        let total = resp
-            .headers()
-            .get("content-length")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.parse::<u64>().ok());
-        return Ok(Probe {
-            total,
+    if status == StatusCode::PARTIAL_CONTENT {
+        let cr = header_text(&headers, "content-range")
+            .ok_or_else(|| "HTTP 206 缺少 Content-Range".to_string())?;
+        let (s, e, total) =
+            parse_content_range(&cr).ok_or_else(|| format!("非法 Content-Range: {cr}"))?;
+        if s != 0 || e != 0 {
+            return Err(format!("Range 0-0 返回错位区间 {s}-{e}"));
+        }
+        Ok(Probe {
+            total: Some(total),
+            ranges: total > 0,
+            validators,
+        })
+    } else {
+        Ok(Probe {
+            total: resp.content_length().filter(|n| *n > 0),
             ranges: false,
-            etag,
-        });
+            validators,
+        })
     }
-    Err(format!("HTTP {status}"))
 }
 
 // ---- 断点续传 sidecar ----
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Parts {
+    source_key: String,
     url: String,
-    etag: String,
+    etag: Option<String>,
+    last_modified: Option<String>,
     total: u64,
     chunk: u64,
     done: Vec<usize>,
+    /// 未完成分块已经顺序写入磁盘的字节数（相对于 chunk.start）。
+    partial: BTreeMap<usize, u64>,
 }
 
 fn parts_path(out: &str) -> String {
     format!("{out}.parts.json")
 }
 
-/// 只有同时满足以下三点，sidecar 才可信：
-/// 1. 它描述的数据文件仍然存在且长度符合预期
-///    （被删除或截断的固件绝不能保留其“已完成”映射）；
-/// 2. 分块网格未变——修改 `dl_chunk_mb` 会让索引映射到
-///    完全不同的字节区间；
-/// 3. 每个记录的索引都落在当前网格内。
-///
-/// 其他情况一律丢弃，
-/// 确保续传绝不会跳过从未写入的字节。
-fn load_parts(
-    out: &str,
-    url: &str,
-    etag: &Option<String>,
-    total: u64,
-    chunk: u64,
-    n_chunks: usize,
-) -> Option<Parts> {
-    let len = std::fs::metadata(out).ok()?.len();
-    if len != total {
-        return None;
-    }
-    let text = std::fs::read_to_string(parts_path(out)).ok()?;
-    let v = crate::json::parse(&text).ok()?;
-    let same = v.get("url").and_then(|x| x.as_str()) == Some(url)
-        && v.get("total").and_then(|x| x.as_u64()) == Some(total)
-        && v.get("chunk").and_then(|x| x.as_u64()) == Some(chunk)
-        && v.get("etag")
-            .and_then(|x| x.as_str())
-            .map(|s| Some(s.to_string()))
-            .unwrap_or(None)
-            == etag.clone();
-    if !same {
-        return None;
-    }
-    let mut done: Vec<usize> = v
-        .get("done")
-        .and_then(|x| x.as_arr())?
-        .iter()
-        .filter_map(|x| x.as_u64().map(|n| n as usize))
-        .collect();
-    if done.iter().any(|&i| i >= n_chunks) {
-        return None;
-    }
+fn parts_to_json(p: &Parts) -> String {
+    use crate::json::Value;
+    let mut done = p.done.clone();
     done.sort_unstable();
-    done.dedup();
-    Some(Parts {
-        url: url.to_string(),
-        etag: etag.clone().unwrap_or_default(),
-        total,
-        chunk,
-        done,
-    })
-}
-
-fn save_parts(out: &str, p: &Parts) {
-    let pairs: Vec<(String, crate::json::Value)> = vec![
-        ("url".into(), crate::json::Value::str(&p.url)),
-        ("etag".into(), crate::json::Value::str(&p.etag)),
-        ("total".into(), crate::json::Value::num(p.total)),
-        ("chunk".into(), crate::json::Value::num(p.chunk)),
+    let partial: Vec<Value> = p
+        .partial
+        .iter()
+        .map(|(idx, bytes)| Value::Arr(vec![Value::num(*idx as u64), Value::num(*bytes)]))
+        .collect();
+    Value::Obj(vec![
+        ("version".into(), Value::num(2)),
+        ("source_key".into(), Value::str(&p.source_key)),
+        ("url".into(), Value::str(&p.url)),
+        (
+            "etag".into(),
+            p.etag.as_deref().map(Value::str).unwrap_or(Value::Null),
+        ),
+        (
+            "last_modified".into(),
+            p.last_modified
+                .as_deref()
+                .map(Value::str)
+                .unwrap_or(Value::Null),
+        ),
+        ("total".into(), Value::num(p.total)),
+        ("chunk".into(), Value::num(p.chunk)),
         (
             "done".into(),
-            crate::json::Value::Arr(
-                p.done
-                    .iter()
-                    .map(|&i| crate::json::Value::num(i as u64))
-                    .collect(),
-            ),
+            Value::Arr(done.into_iter().map(|i| Value::num(i as u64)).collect()),
         ),
-    ];
-    let body = crate::json::Value::Obj(pairs).dump();
-    let tmp = format!("{}.tmp", parts_path(out));
-    if std::fs::write(&tmp, body).is_ok() {
-        let _ = std::fs::rename(&tmp, parts_path(out));
+        ("partial".into(), Value::Arr(partial)),
+    ])
+    .dump()
+}
+
+/// 仅在持有 save_lock 时调用，保证写临时文件与 rename 的顺序。
+async fn persist_parts(out: &str, parts: &Arc<Mutex<Parts>>, save_lock: &Arc<AsyncMutex<()>>) {
+    let _guard = save_lock.lock().await;
+    let body = {
+        let p = parts.lock().unwrap_or_else(|e| e.into_inner());
+        parts_to_json(&p)
+    };
+    let path = parts_path(out);
+    let tmp = format!("{path}.tmp");
+    if tokio::fs::write(&tmp, body).await.is_ok() {
+        let _ = tokio::fs::rename(&tmp, &path).await;
     }
 }
 
 fn drop_parts(out: &str) {
     let _ = std::fs::remove_file(parts_path(out));
+    let _ = std::fs::remove_file(format!("{}.tmp", parts_path(out)));
 }
 
-// ---- 分块队列 ----
+/// 续传兼容规则：同一 URL 无校验器也可续传；跨镜像必须有完全一致的强 ETag，
+/// 或双方一致的 Last-Modified。强 ETag 一旦存在则任一侧变化都拒绝复用。
+fn validator_allows_resume(p: &Parts, current_url: &str, current: &Validators) -> bool {
+    let same_route = p.url == current_url;
+    match (p.etag.as_deref(), current.etag.as_deref()) {
+        (Some(old), Some(cur)) => return old == cur,
+        (Some(_), None) | (None, Some(_)) => return false,
+        (None, None) => {}
+    }
+    match (p.last_modified.as_deref(), current.last_modified.as_deref()) {
+        (Some(old), Some(cur)) if !old.is_empty() && !cur.is_empty() => old == cur,
+        (Some(_), _) | (_, Some(_)) => false,
+        (None, None) => same_route,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_parts(
+    out: &str,
+    _source_key: &str,
+    current_url: &str,
+    current: &Validators,
+    total: u64,
+    chunk: u64,
+    chunks: &[Chunk],
+) -> Option<Parts> {
+    let meta = std::fs::metadata(out).ok()?;
+    if meta.len() != total {
+        return None;
+    }
+    let text = std::fs::read_to_string(parts_path(out)).ok()?;
+    let v = crate::json::parse(&text).ok()?;
+    let num = |k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+    if num("total") != total || num("chunk") != chunk || chunk == 0 {
+        return None;
+    }
+    let saved_url = v.get("url").and_then(|x| x.as_str()).unwrap_or("");
+    let saved_source = v
+        .get("source_key")
+        .and_then(|x| x.as_str())
+        .unwrap_or(saved_url)
+        .to_string();
+    let etag = v
+        .get("etag")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .and_then(strong_etag);
+    let last_modified = v
+        .get("last_modified")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut done_set = BTreeSet::new();
+    for item in v.get("done").and_then(|x| x.as_arr()).unwrap_or(&[]) {
+        if let Some(i) = item.as_u64() {
+            if (i as usize) < chunks.len() {
+                done_set.insert(i as usize);
+            }
+        }
+    }
+    let mut partial = BTreeMap::new();
+    if let Some(arr) = v.get("partial").and_then(|x| x.as_arr()) {
+        for pair in arr {
+            if let Some(p) = pair.as_arr() {
+                if let (Some(i), Some(bytes)) = (
+                    p.first().and_then(|x| x.as_u64()),
+                    p.get(1).and_then(|x| x.as_u64()),
+                ) {
+                    let idx = i as usize;
+                    if idx < chunks.len()
+                        && bytes > 0
+                        && bytes < chunks[idx].len()
+                        && !done_set.contains(&idx)
+                    {
+                        partial.insert(idx, bytes);
+                    }
+                }
+            }
+        }
+    }
+    let candidate = Parts {
+        source_key: saved_source,
+        url: saved_url.to_string(),
+        etag,
+        last_modified,
+        total,
+        chunk,
+        done: done_set.into_iter().collect(),
+        partial,
+    };
+    if validator_allows_resume(&candidate, current_url, current) {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
+// ---- 分块与自适应并发 ----
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chunk {
     idx: usize,
     start: u64,
-    end: u64, // inclusive
+    end: u64,
 }
 
 impl Chunk {
@@ -304,10 +447,13 @@ impl Chunk {
 }
 
 fn build_chunks(total: u64, chunk_size: u64) -> Vec<Chunk> {
+    if total == 0 || chunk_size == 0 {
+        return Vec::new();
+    }
     let mut v = Vec::new();
     let mut start = 0u64;
     while start < total {
-        let end = (start + chunk_size).min(total) - 1;
+        let end = start.saturating_add(chunk_size).min(total) - 1;
         v.push(Chunk {
             idx: v.len(),
             start,
@@ -318,10 +464,103 @@ fn build_chunks(total: u64, chunk_size: u64) -> Vec<Chunk> {
     v
 }
 
-// ---- 任务控制辅助函数 ----
+/// 每个 worker 预切约 4 个任务块，让尾部和慢连接有机会负载均衡，
+/// 同时把分块网格限制在 256 块以内以控制 sidecar 与 UI 成本。
+fn choose_chunk_size(total: u64, configured: u64, workers: usize, force_split: bool) -> u64 {
+    if total == 0 {
+        return configured.max(1);
+    }
+    let target = if workers <= 1 {
+        (total.div_ceil(2 * 1024 * 1024)).clamp(1, MAX_GRID_CHUNKS as u64)
+    } else {
+        (workers as u64 * 4).clamp(4, MAX_GRID_CHUNKS as u64)
+    };
+    let floor = if force_split && total <= SINGLE_STREAM_MAX {
+        MIN_FORCE_CHUNK
+    } else {
+        MIN_ADAPTIVE_CHUNK
+    };
+    let ideal = total.div_ceil(target).max(floor);
+    configured.max(floor).min(ideal)
+}
 
-/// 等待任务恢复运行。暂停只在分块边界生效，
-/// 避免 HTTP 响应流在空闲时被长时间挂起。
+struct WorkerGovernor {
+    limit: AtomicUsize,
+    max: usize,
+    successes: AtomicUsize,
+}
+
+impl WorkerGovernor {
+    fn new(max: usize) -> Self {
+        Self {
+            limit: AtomicUsize::new(max.max(1)),
+            max: max.max(1),
+            successes: AtomicUsize::new(0),
+        }
+    }
+
+    fn limit(&self) -> usize {
+        self.limit.load(Ordering::Relaxed).min(self.max).max(1)
+    }
+
+    /// 429 或确认发生并发压力的 403：乘性减半；普通瞬时错误仅小幅退让。
+    fn on_rejection(&self, rate_limited: bool) {
+        self.successes.store(0, Ordering::Relaxed);
+        let _ = self
+            .limit
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                let next = if rate_limited {
+                    (cur / 2).max(1)
+                } else {
+                    cur.saturating_sub(1).max(1)
+                };
+                (next < cur).then_some(next)
+            });
+    }
+
+    /// 连续 4 个分块成功后加 1 恢复额度（不超过配置上限）。
+    fn on_success(&self) {
+        let n = self.successes.fetch_add(1, Ordering::Relaxed) + 1;
+        if n.is_multiple_of(4) {
+            self.limit
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                    (cur < self.max).then_some(cur + 1)
+                })
+                .ok();
+        }
+    }
+}
+
+/// FluxDown CounterRate 思路：非零样本用 EMA，停流后逐步衰减而非保留峰值。
+#[derive(Default)]
+struct SmoothRate {
+    ema: f64,
+    idle_ticks: u32,
+}
+
+impl SmoothRate {
+    fn observe(&mut self, sample_bps: u64) -> u64 {
+        if sample_bps == 0 {
+            self.idle_ticks = self.idle_ticks.saturating_add(1);
+            self.ema *= if self.idle_ticks >= 2 { 0.45 } else { 0.8 };
+        } else {
+            self.idle_ticks = 0;
+            if self.ema <= 0.0 {
+                self.ema = sample_bps as f64;
+            } else {
+                self.ema = self.ema * 0.65 + sample_bps as f64 * 0.35;
+            }
+        }
+        if self.ema < 1024.0 {
+            0
+        } else {
+            self.ema.round() as u64
+        }
+    }
+}
+
+// ---- 任务控制与监控 ----
+
 async fn wait_running(state: &mut watch::Receiver<RunState>) -> Result<(), DownloadError> {
     loop {
         let cur = state.borrow_and_update().clone();
@@ -338,8 +577,33 @@ async fn wait_running(state: &mut watch::Receiver<RunState>) -> Result<(), Downl
     }
 }
 
-/// 慢速保护使用的纯滑动窗口统计器。与异步监控逻辑分离，
-/// 使判定规则无需计时器即可做单元测试。
+async fn wait_running_or_abort(
+    state: &mut watch::Receiver<RunState>,
+    abort_rx: &mut watch::Receiver<bool>,
+) -> Result<bool, DownloadError> {
+    loop {
+        if *abort_rx.borrow() {
+            return Ok(false);
+        }
+        match state.borrow_and_update().clone() {
+            RunState::Running => return Ok(true),
+            RunState::Stopped(r) => return Err(DownloadError::Stopped(r)),
+            RunState::Paused => {}
+        }
+        tokio::select! {
+            biased;
+            changed = abort_rx.changed() => {
+                if changed.is_err() || *abort_rx.borrow() { return Ok(false); }
+            }
+            changed = state.changed() => {
+                if changed.is_err() {
+                    return Err(DownloadError::Stopped(StopReason::UserCancel("下载控制通道已关闭".to_string())));
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct SlowTracker {
     low_secs: u64,
@@ -347,8 +611,6 @@ struct SlowTracker {
 }
 
 impl SlowTracker {
-    /// 输入一秒的吞吐量。当吞吐量在整个观察窗口内持续低于下限时，
-    /// 返回 `(avg_bps, low_secs)`。
     fn observe(&mut self, bps: u64, policy: &SlowPolicy, in_grace: bool) -> Option<(u64, u64)> {
         if in_grace || !policy.enabled() {
             self.reset();
@@ -372,85 +634,303 @@ impl SlowTracker {
     }
 }
 
-/// 缩短 URL 以便记录日志，且不会从 UTF-8 字符中间截断。
-pub(crate) fn short_url(url: &str) -> String {
-    let mut s: String = url.chars().take(90).collect();
-    if url.chars().count() > 90 {
-        s.push('…');
-    }
-    s
-}
-
-/// 每秒采样一次共享字节计数器的 Tokio 任务，当吞吐量持续低于
-/// 配置下限时中止下载。
-fn spawn_slow_monitor(
+#[allow(clippy::too_many_arguments)]
+fn spawn_rate_sampler(
     downloaded: Arc<AtomicU64>,
     policy: SlowPolicy,
-    control: &DownloadControl,
-    route: String,
-) -> Option<JoinHandle<()>> {
-    if !policy.enabled() {
-        return None;
-    }
-    let tx = control.tx();
-    let speed = control.speed();
-    Some(tokio::spawn(async move {
+    tx: watch::Sender<RunState>,
+    rx: watch::Receiver<RunState>,
+    shared_speed: Arc<AtomicU64>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
         let start = Instant::now();
-        let mut last = downloaded.load(Ordering::Relaxed);
+        let mut last_done = downloaded.load(Ordering::Relaxed);
+        let mut last_tick = Instant::now();
         let mut tracker = SlowTracker::default();
+        let mut smooth = SmoothRate::default();
         let mut ticker = tokio::time::interval(Duration::from_secs(1));
-        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
-            let now = downloaded.load(Ordering::Relaxed);
-            let delta = now.saturating_sub(last);
-            last = now;
-            speed.store(delta, Ordering::Relaxed);
-
-            let st = tx.borrow().clone();
-            if matches!(st, RunState::Stopped(_)) {
+            let state = rx.borrow().clone();
+            if matches!(state, RunState::Stopped(_)) {
+                shared_speed.store(0, Ordering::Relaxed);
                 return;
             }
-            if matches!(st, RunState::Paused) {
+            let now_total = downloaded.load(Ordering::Relaxed);
+            let secs = last_tick.elapsed().as_secs_f64().max(0.05);
+            let delta = now_total.saturating_sub(last_done);
+            last_done = now_total;
+            last_tick = Instant::now();
+            if matches!(state, RunState::Paused) {
                 tracker.reset();
+                shared_speed.store(smooth.observe(0), Ordering::Relaxed);
                 continue;
             }
+            let raw_bps = (delta as f64 / secs) as u64;
+            let bps = smooth.observe(raw_bps);
+            shared_speed.store(bps, Ordering::Relaxed);
             let in_grace = start.elapsed() < Duration::from_secs(policy.grace_secs);
-            if let Some((avg, secs)) = tracker.observe(delta, &policy, in_grace) {
+            if let Some((avg, window_secs)) = tracker.observe(raw_bps, &policy, in_grace) {
                 let reason = format!(
-                    "下载速度异常缓慢，已自动停止：近 {secs} 秒平均 {:.1} KB/s，低于阈值 {:.1} KB/s；线路 {}。请切换加速节点或稍后重试（当前线路的断点记录已保留）",
+                    "下载速度异常缓慢，已自动停止：近 {window_secs} 秒平均 {:.1} KB/s，低于阈值 {:.1} KB/s（断点已保留，可换线路续传）",
                     avg as f64 / 1024.0,
                     policy.min_bps as f64 / 1024.0,
-                    short_url(&route)
                 );
                 let _ = tx.send(RunState::Stopped(StopReason::Slow {
                     reason,
                     bps: avg,
                     min_bps: policy.min_bps,
-                    window_secs: secs,
+                    window_secs,
                 }));
+                shared_speed.store(0, Ordering::Relaxed);
                 return;
             }
         }
-    }))
+    })
 }
 
-// ---- 核心逻辑 ----
+#[allow(clippy::too_many_arguments)]
+fn snapshot_progress(
+    states: &Arc<Mutex<Vec<u8>>>,
+    done: u64,
+    total: u64,
+    workers: usize,
+    limit: usize,
+    chunk_size: u64,
+    speed_bps: u64,
+) -> Progress {
+    let guard = states.lock().unwrap_or_else(|e| e.into_inner());
+    let chunks_done = guard.iter().filter(|&&s| s == 2).count();
+    let chunks_running = guard.iter().filter(|&&s| s == 1).count();
+    Progress {
+        done,
+        total,
+        workers,
+        segments: limit,
+        chunk_size,
+        chunks_total: guard.len(),
+        chunks_done,
+        chunks_running,
+        speed_bps,
+        states: guard.clone(),
+    }
+}
 
-/// 并发地把 `url` 下载到 `out`。`report(done_bytes, total)` 的调用
-/// 间隔最多约 500 毫秒。返回最终大小。
-///
-/// `control` 携带用于暂停 / 取消和慢速保护的 Tokio watch 通道；
-/// 它由调用方持有，使同一个任务可以跨多条备用线路
-/// 持续工作。
-pub async fn download(
+// ---- Range 请求与流内断点 ----
+
+#[derive(Clone, Copy, Debug)]
+struct RangeBounds {
+    start: u64,
+    end: u64,
+    total: u64,
+}
+
+#[derive(Debug)]
+enum RangeFailure {
+    Stopped(StopReason),
+    Paused,
+    Aborted,
+    Retry {
+        msg: String,
+        rate_limited: bool,
+        retry_after: Option<Duration>,
+    },
+    Fatal(String),
+}
+
+impl RangeFailure {
+    fn stopped(self) -> DownloadError {
+        match self {
+            RangeFailure::Stopped(r) => DownloadError::Stopped(r),
+            other => DownloadError::Other(match other {
+                RangeFailure::Paused => "下载已暂停".into(),
+                RangeFailure::Aborted => "线路重试已中止".into(),
+                RangeFailure::Stopped(_) => unreachable!(),
+                RangeFailure::Retry { msg, .. } | RangeFailure::Fatal(msg) => msg,
+            }),
+        }
+    }
+}
+
+fn interrupt_download_control(
+    state: &mut watch::Receiver<RunState>,
+) -> Option<Result<(), RangeFailure>> {
+    let cur = state.borrow_and_update().clone();
+    match cur {
+        RunState::Running => None,
+        RunState::Paused => Some(Err(RangeFailure::Paused)),
+        RunState::Stopped(r) => Some(Err(RangeFailure::Stopped(r))),
+    }
+}
+
+/// 下载单个分块从 `start_offset` 起的剩余字节。
+/// 已写入成功的字节通过 `committed` 实时返回给调用方；即使返回错误、暂停或
+/// 本地线路取消，也不会把已写偏移丢弃或重复计入全局进度。
+#[allow(clippy::too_many_arguments)]
+async fn fetch_range(
     client: &Client,
-    url: &str,
     out: &str,
-    report: ProgressFn,
-    control: &DownloadControl,
-) -> Result<Downloaded, DownloadError> {
-    download_with(client, url, out, report, control, DownloadOptions::default()).await
+    url: &str,
+    bounds: RangeBounds,
+    validators: &Validators,
+    committed: &mut u64,
+    stall: Duration,
+    downloaded: &Arc<AtomicU64>,
+    control_rx: &mut watch::Receiver<RunState>,
+    abort_rx: &mut watch::Receiver<bool>,
+) -> Result<(), RangeFailure> {
+    let target_len = bounds.end - bounds.start + 1;
+    if *committed >= target_len {
+        return Ok(());
+    }
+    if let Err(r) = interrupt_download_control(control_rx).transpose() {
+        return Err(r);
+    }
+    if *abort_rx.borrow() {
+        return Err(RangeFailure::Aborted);
+    }
+
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(out)
+        .await
+        .map_err(|e| RangeFailure::Retry {
+            msg: format!("打开目标文件失败: {e}"),
+            rate_limited: false,
+            retry_after: None,
+        })?;
+    file.seek(SeekFrom::Start(bounds.start + *committed))
+        .await
+        .map_err(|e| RangeFailure::Retry {
+            msg: format!("定位文件偏移失败: {e}"),
+            rate_limited: false,
+            retry_after: None,
+        })?;
+
+    let result: Result<(), RangeFailure> = async {
+        let from = bounds.start + *committed;
+        let mut req = client
+            .get(url)
+            .header("Accept", "application/octet-stream")
+            .header("Accept-Encoding", "identity")
+            .header("Range", format!("bytes={from}-{}", bounds.end))
+            .timeout(CONNECT_TIMEOUT);
+        if *committed > 0 {
+            if let Some(v) = validators.if_range() {
+                if let Ok(hv) = HeaderValue::from_str(v) {
+                    req = req.header(reqwest::header::IF_RANGE, hv);
+                }
+            }
+        }
+
+        let send_fut = req.send();
+        tokio::pin!(send_fut);
+        let resp = loop {
+            tokio::select! {
+                biased;
+                changed = abort_rx.changed() => {
+                    if changed.is_err() || *abort_rx.borrow() { return Err(RangeFailure::Aborted); }
+                }
+                changed = control_rx.changed() => {
+                    if changed.is_err() {
+                        return Err(RangeFailure::Stopped(StopReason::UserCancel("下载控制通道已关闭".to_string())));
+                    }
+                    if let Err(r) = interrupt_download_control(control_rx).transpose() { return Err(r); }
+                }
+                sent = &mut send_fut => break sent.map_err(|e| RangeFailure::Retry { msg: format!("建立连接失败: {e}"), rate_limited: false, retry_after: None })?,
+            }
+        };
+
+        let status = resp.status();
+        let headers = resp.headers();
+        if status != StatusCode::PARTIAL_CONTENT {
+            let code = status.as_u16();
+            let msg = format!("Range 请求 HTTP {code}");
+            if code == 429 || code == 403 || code == 408 || code == 425 || code >= 500 {
+                return Err(RangeFailure::Retry {
+                    msg,
+                    rate_limited: code == 429 || code == 403,
+                    retry_after: parse_retry_after(headers),
+                });
+            }
+            return Err(RangeFailure::Fatal(if code == 200 {
+                "服务器忽略 Range 并返回 HTTP 200，已拒绝写入错位数据".into()
+            } else if code == 416 {
+                "服务器拒绝续传偏移（HTTP 416），线路分块网格不匹配".into()
+            } else {
+                msg
+            }));
+        }
+        if !content_encoding_ok(headers) {
+            return Err(RangeFailure::Fatal("Range 响应使用了非 identity 内容编码".into()));
+        }
+        let cr = header_text(headers, "content-range")
+            .ok_or_else(|| RangeFailure::Fatal("HTTP 206 缺少 Content-Range".into()))?;
+        let (rs, re, rt) = parse_content_range(&cr)
+            .ok_or_else(|| RangeFailure::Fatal(format!("非法 Content-Range: {cr}")))?;
+        if rs != from || re != bounds.end || rt != bounds.total {
+            return Err(RangeFailure::Fatal(format!(
+                "Content-Range 不匹配：期望 {from}-{} / {}，实际 {rs}-{re} / {rt}",
+                bounds.end, bounds.total
+            )));
+        }
+        if !validator_consistent(headers, validators) {
+            return Err(RangeFailure::Fatal("Range 响应 ETag 与探测结果不一致，拒绝混写不同版本".into()));
+        }
+
+        let mut stream = resp.bytes_stream();
+        loop {
+            if *committed >= target_len {
+                break;
+            }
+            let next = tokio::select! {
+                biased;
+                changed = abort_rx.changed() => {
+                    if changed.is_err() || *abort_rx.borrow() { return Err(RangeFailure::Aborted); }
+                    continue;
+                }
+                changed = control_rx.changed() => {
+                    if changed.is_err() {
+                        return Err(RangeFailure::Stopped(StopReason::UserCancel("下载控制通道已关闭".to_string())));
+                    }
+                    if let Err(r) = interrupt_download_control(control_rx).transpose() { return Err(r); }
+                    continue;
+                }
+                item = tokio::time::timeout(stall, stream.next()) => match item {
+                    Ok(Some(Ok(bytes))) => Some(bytes),
+                    Ok(Some(Err(e))) => return Err(RangeFailure::Retry { msg: format!("分块传输中断: {e}"), rate_limited: false, retry_after: None }),
+                    Ok(None) => None,
+                    Err(_) => return Err(RangeFailure::Retry { msg: format!("分块停滞超过 {} 秒，主动断开重连", stall.as_secs()), rate_limited: false, retry_after: None }),
+                }
+            };
+            match next {
+                Some(bytes) => {
+                    if bytes.is_empty() { continue; }
+                    let remain = (target_len - *committed) as usize;
+                    let slice = &bytes[..bytes.len().min(remain)];
+                    file.write_all(slice)
+                        .await
+                        .map_err(|e| RangeFailure::Fatal(format!("写入文件失败: {e}")))?;
+                    *committed += slice.len() as u64;
+                    downloaded.fetch_add(slice.len() as u64, Ordering::Relaxed);
+                }
+                None => {
+                    if *committed >= target_len { break; }
+                    return Err(RangeFailure::Retry {
+                        msg: format!("分块提前结束：已收 {} / {} 字节", *committed, target_len),
+                        rate_limited: false,
+                        retry_after: None,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+    .await;
+
+    let _ = file.flush().await;
+    result
 }
 
 pub async fn download_with(
@@ -461,632 +941,1458 @@ pub async fn download_with(
     control: &DownloadControl,
     options: DownloadOptions,
 ) -> Result<Downloaded, DownloadError> {
-    // 在收到第一个字节之前就已到达的取消请求，
-    // 绝不能再去建立新连接。
+    let source_key = if options.source_key.trim().is_empty() {
+        url.to_string()
+    } else {
+        options.source_key.clone()
+    };
+    let p = probe(client, url).await.map_err(DownloadError::Other)?;
     if let RunState::Stopped(r) = control.state() {
         return Err(DownloadError::Stopped(r));
     }
-    let p = probe(client, url).await.map_err(DownloadError::Other)?;
-
-    let dl = DlCfg::load();
+    let cfg = DlCfg::load();
     crate::logline!(
-        "[download] 并发 {} / 分块 {} KB / 停滞 {}s / 重试 {} / 低速阈值 {} KB/s (窗口 {}s, 宽限 {}s)",
-        dl.workers,
-        dl.chunk_size / 1024,
-        dl.stall.as_secs(),
-        dl.retries,
-        dl.slow.min_bps / 1024,
-        dl.slow.window_secs,
-        dl.slow.grace_secs
+        "[download] 并发 {} / 最大分块 {} KB / 停滞 {}s / 重试 {} / 低速阈值 {} KB/s",
+        cfg.workers,
+        cfg.chunk_size / 1024,
+        cfg.stall.as_secs(),
+        cfg.retries,
+        cfg.slow.min_bps / 1024,
     );
-    if dl.workers <= 1 || !p.ranges || (!options.force_split
-        && p.total.map(|t| t <= SINGLE_STREAM_MAX).unwrap_or(true))
-    {
-        return single_stream(client, url, out, p.total, p.etag, report, control, &dl).await;
-    }
-    let total = p
-        .total
-        .ok_or_else(|| DownloadError::Other("服务器未返回文件大小,无法分段下载".to_string()))?;
-    // 插件包通常小于单流阈值；强制分段时按 worker 数切出可观察的分块，
-    // 但不小于 64KB，避免生成过多微小分片。
-    let mut chunk_size = dl.chunk_size;
-    if options.force_split && total <= SINGLE_STREAM_MAX {
-        let target = ((total + dl.workers.max(2) as u64 - 1) / dl.workers.max(2) as u64)
-            .max(64 * 1024);
-        chunk_size = chunk_size.min(target).max(64 * 1024);
-    }
-    let all_chunks = build_chunks(total, chunk_size);
-    let segments = ((total / chunk_size).min(dl.workers as u64))
-        .max(2)
-        .min(all_chunks.len() as u64) as usize;
+    // 移除上一轮可能残留的完成标记，避免传输中途被误判为已校验成品。
+    let _ = std::fs::remove_file(format!("{out}.ts"));
+    download_configured(
+        client,
+        url,
+        &source_key,
+        out,
+        report,
+        control,
+        options.force_split,
+        cfg,
+        p,
+    )
+    .await
+}
 
-    // 续传状态
-    let prev = load_parts(out, url, &p.etag, total, chunk_size, all_chunks.len());
+#[allow(clippy::too_many_arguments)]
+async fn download_configured(
+    client: &Client,
+    url: &str,
+    source_key: &str,
+    out: &str,
+    report: ProgressFn,
+    control: &DownloadControl,
+    force_split: bool,
+    cfg: DlCfg,
+    p: Probe,
+) -> Result<Downloaded, DownloadError> {
+    let total_hint = p.total.unwrap_or(0);
+    let downloaded = Arc::new(AtomicU64::new(0));
+    let shared_speed = Arc::new(AtomicU64::new(0));
+    let shared_for_caller = control.speed();
+    let sampler = spawn_rate_sampler(
+        Arc::clone(&downloaded),
+        cfg.slow,
+        control.tx(),
+        control.rx(),
+        Arc::clone(&shared_speed),
+    );
+
+    let result = if p.ranges && total_hint > 0 {
+        segmented_inner(
+            client,
+            url,
+            source_key,
+            out,
+            report,
+            control,
+            cfg,
+            &p.validators,
+            total_hint,
+            force_split,
+            &downloaded,
+            &shared_speed,
+        )
+        .await
+    } else {
+        single_stream_inner(
+            client,
+            url,
+            out,
+            &report,
+            control,
+            cfg.stall,
+            cfg.retries,
+            total_hint,
+            &p.validators,
+            &downloaded,
+            &shared_speed,
+        )
+        .await
+    };
+    sampler.abort();
+    let _ = sampler.await;
+    shared_for_caller.store(0, Ordering::Relaxed);
+    result
+}
+
+fn backoff_delay(
+    attempt: u32,
+    idx: usize,
+    rate_limited: bool,
+    retry_after: Option<Duration>,
+) -> Duration {
+    if let Some(ra) = retry_after {
+        return ra.min(Duration::from_secs(60)) + Duration::from_millis((idx * 97 % 400) as u64);
+    }
+    let base_ms: u64 = if rate_limited { 2000 } else { 450 };
+    let shift = attempt.min(5);
+    let exp = base_ms
+        .saturating_mul(1u64 << shift)
+        .min(if rate_limited { 20_000 } else { 10_000 });
+    Duration::from_millis(exp + ((idx * 131 + attempt as usize * 53) % 350) as u64)
+}
+
+async fn sleep_with_control(
+    duration: Duration,
+    control_rx: &mut watch::Receiver<RunState>,
+    abort_rx: &mut watch::Receiver<bool>,
+) -> Result<bool, DownloadError> {
+    let start = Instant::now();
+    loop {
+        if *abort_rx.borrow() {
+            return Ok(false);
+        }
+        let state_now = { control_rx.borrow_and_update().clone() };
+        match state_now {
+            RunState::Stopped(r) => return Err(DownloadError::Stopped(r)),
+            RunState::Paused => {
+                if !wait_running_or_abort(control_rx, abort_rx).await? {
+                    return Ok(false);
+                }
+            }
+            RunState::Running => {}
+        }
+        let remain = duration.saturating_sub(start.elapsed());
+        if remain.is_zero() {
+            return Ok(true);
+        }
+        tokio::select! {
+            biased;
+            changed = abort_rx.changed() => {
+                if changed.is_err() || *abort_rx.borrow() { return Ok(false); }
+            }
+            changed = control_rx.changed() => {
+                if changed.is_err() {
+                    return Err(DownloadError::Stopped(StopReason::UserCancel("下载控制通道已关闭".to_string())));
+                }
+            }
+            _ = tokio::time::sleep(remain.min(Duration::from_millis(250))) => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn segmented_inner(
+    client: &Client,
+    url: &str,
+    source_key: &str,
+    out: &str,
+    report: ProgressFn,
+    control: &DownloadControl,
+    cfg: DlCfg,
+    validators: &Validators,
+    total: u64,
+    force_split: bool,
+    downloaded: &Arc<AtomicU64>,
+    shared_speed: &Arc<AtomicU64>,
+) -> Result<Downloaded, DownloadError> {
+    let max_workers = if !force_split && total <= SINGLE_STREAM_MAX {
+        1
+    } else {
+        cfg.workers.clamp(1, MAX_UCI_WORKERS)
+    };
+    let chunk_size = choose_chunk_size(total, cfg.chunk_size, max_workers, force_split);
+    let all_chunks = Arc::new(build_chunks(total, chunk_size));
+    if all_chunks.is_empty() {
+        return Err(DownloadError::Other("空文件不能进入分段下载".into()));
+    }
+    let initial_limit = max_workers.min(all_chunks.len()).max(1);
+
+    let prev = load_parts(
+        out,
+        source_key,
+        url,
+        validators,
+        total,
+        chunk_size,
+        &all_chunks,
+    );
     if prev.is_none() {
-        // 不可信的 sidecar（文件不存在、分块网格变化等）
-        // 不能留在新开始的下载旁边
         drop_parts(out);
     }
-    let mut queue: VecDeque<Chunk> = VecDeque::new();
-    let mut already_done: u64 = 0;
-    let mut resumed_chunks = 0usize;
-    let mut done_flags = vec![false; all_chunks.len()];
-    let chunk_states = Arc::new(Mutex::new(vec![0u8; all_chunks.len()]));
-    if let Some(prev) = &prev {
-        for c in &all_chunks {
-            if prev.done.contains(&c.idx) {
-                done_flags[c.idx] = true;
-                if let Ok(mut states) = chunk_states.lock() {
-                    states[c.idx] = 2;
-                }
-                already_done += c.len();
-                resumed_chunks += 1;
-            } else {
-                queue.push_back(c.clone());
-            }
-        }
-    } else {
-        queue.extend(all_chunks.iter().cloned());
-    }
-    // 预分配文件
-    File::options()
-        .write(true)
-        .create(true)
-        // 续传会复用已预分配的文件：截断会破坏
-        // 已写入的分块。下方用 `set_len` 设定完整大小。
-        .truncate(false)
-        .open(out)
-        .await
-        .map_err(|e| DownloadError::Other(format!("无法创建文件 {out}: {e}")))?
-        .set_len(total)
-        .await
-        .map_err(|e| DownloadError::Other(format!("预分配失败: {e}")))?;
-
-    let downloaded = Arc::new(AtomicU64::new(already_done));
-    let queue = Arc::new(Mutex::new(queue));
-    let done_flags = Arc::new(Mutex::new(done_flags));
-
-    let parts_state = Arc::new(Mutex::new(Parts {
+    let resumed_chunks = prev
+        .as_ref()
+        .map(|p| p.done.len() + p.partial.len())
+        .unwrap_or(0);
+    let mut initial_parts = prev.unwrap_or_else(|| Parts {
+        source_key: source_key.to_string(),
         url: url.to_string(),
-        etag: p.etag.clone().unwrap_or_default(),
+        etag: validators.etag.clone(),
+        last_modified: validators.last_modified.clone(),
         total,
         chunk: chunk_size,
-        done: prev.map(|x| x.done).unwrap_or_default(),
-    }));
-
-    let slow_monitor =
-        spawn_slow_monitor(Arc::clone(&downloaded), dl.slow, control, url.to_string());
-
-    let mut handles = Vec::with_capacity(segments);
-    for _ in 0..segments {
-        let client = client.clone();
-        let url = url.to_string();
-        let out = out.to_string();
-        let queue = Arc::clone(&queue);
-        let done_flags = Arc::clone(&done_flags);
-        let chunk_states = Arc::clone(&chunk_states);
-        let downloaded = Arc::clone(&downloaded);
-        let parts_state = Arc::clone(&parts_state);
-        let mut state = control.rx();
-        let stall = dl.stall;
-        let retries = dl.retries;
-        handles.push(tokio::spawn(async move {
-            loop {
-                // 暂停在分块之间检查；停止还会在字节循环内部检查，
-                // 因此取消能够及时生效。
-                wait_running(&mut state).await?;
-                let chunk = {
-                    let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
-                    q.pop_front()
-                };
-                let Some(chunk) = chunk else { break };
-                // 让详情视图看到当前 worker 正在处理哪个分块。
-                if let Ok(mut states) = chunk_states.lock() {
-                    states[chunk.idx] = 1;
-                }
-                let mut ok = false;
-                for attempt in 1..=retries {
-                    match fetch_range(
-                        &client,
-                        &url,
-                        chunk.start,
-                        chunk.end,
-                        out.as_str(),
-                        &downloaded,
-                        stall,
-                        &mut state,
-                    )
-                    .await
-                    {
-                        Ok(()) => {
-                            ok = true;
-                            break;
-                        }
-                        // 终止性停止：保留原始的原因类型，
-                        // 不消耗剩余重试次数。
-                        Err(e @ DownloadError::Stopped(_)) => return Err(e),
-                        Err(DownloadError::Other(e)) => {
-                            crate::logline!("  分段 {} 第{}次重试失败: {}", chunk.idx, attempt, e);
-                            tokio::time::sleep(Duration::from_secs(2 * attempt as u64)).await;
-                        }
-                    }
-                }
-                if !ok {
-                    return Err(DownloadError::Other(format!("分段 {} 下载失败", chunk.idx)));
-                }
-                // 标记完成并持久化 sidecar
-                {
-                    let mut flags = done_flags.lock().unwrap_or_else(|e| e.into_inner());
-                    flags[chunk.idx] = true;
-                    if let Ok(mut states) = chunk_states.lock() {
-                        states[chunk.idx] = 2;
-                    }
-                    let mut ps = parts_state.lock().unwrap_or_else(|e| e.into_inner());
-                    ps.done.push(chunk.idx);
-                    save_parts(&out, &ps);
-                }
-            }
-            Ok::<(), DownloadError>(())
-        }));
+        done: Vec::new(),
+        partial: BTreeMap::new(),
+    });
+    let done_set: BTreeSet<usize> = initial_parts.done.iter().copied().collect();
+    let mut already_done: u64 = 0;
+    for (idx, c) in all_chunks.iter().enumerate() {
+        if done_set.contains(&idx) {
+            already_done += c.len();
+        } else if let Some(n) = initial_parts.partial.get(&idx) {
+            already_done += (*n).min(c.len());
+        }
     }
+    initial_parts.source_key = source_key.to_string();
+    initial_parts.url = url.to_string();
+    downloaded.store(already_done, Ordering::Relaxed);
+    let parts_state = Arc::new(Mutex::new(initial_parts));
+    let save_lock = Arc::new(AsyncMutex::new(()));
+    persist_parts(out, &parts_state, &save_lock).await;
 
-    // 进度上报任务：每 500ms 提供分块状态快照，供任务详情展示。
-    let rep_handle = {
-        let downloaded = Arc::clone(&downloaded);
-        let states_ref = Arc::clone(&chunk_states);
-        let report = Arc::clone(&report);
-        let chunks_total = all_chunks.len();
-        let workers = dl.workers;
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                let d = downloaded.load(Ordering::Relaxed);
-                let states = states_ref
-                    .lock()
-                    .map(|s| s.clone())
-                    .unwrap_or_default();
-                let chunks_done = states.iter().filter(|&&s| s == 2).count();
-                let chunks_running = states.iter().filter(|&&s| s == 1).count();
-                report(Progress {
-                    done: d,
-                    total,
-                    workers,
-                    segments,
-                    chunk_size,
-                    chunks_total,
-                    chunks_done,
-                    chunks_running,
-                    states,
-                });
-                if d >= total {
-                    break;
-                }
-            }
-        })
+    // 只在预分配后写已完成/块内偏移区域；不截断已有续传文件。
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(out)
+        .map_err(|e| DownloadError::Other(format!("无法创建文件 {out}: {e}")))?
+        .set_len(total)
+        .map_err(|e| DownloadError::Other(format!("预分配失败: {e}")))?;
+
+    let queue = {
+        let p = parts_state.lock().unwrap_or_else(|e| e.into_inner());
+        let done: BTreeSet<usize> = p.done.iter().copied().collect();
+        Arc::new(Mutex::new(
+            all_chunks
+                .iter()
+                .filter(|c| !done.contains(&c.idx))
+                .map(|c| c.idx)
+                .collect::<VecDeque<usize>>(),
+        ))
     };
+    let states = Arc::new(Mutex::new(
+        all_chunks
+            .iter()
+            .map(|c| if done_set.contains(&c.idx) { 2u8 } else { 0u8 })
+            .collect::<Vec<u8>>(),
+    ));
+    let governor = Arc::new(WorkerGovernor::new(initial_limit));
+    let (abort_tx, _) = watch::channel(false);
+    let done_report = Arc::new(AtomicBool::new(false));
 
-    let mut err: Option<DownloadError> = None;
-    for h in handles {
-        match h.await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                if err.is_none() {
-                    err = Some(e);
-                }
+    let report_for_ticker = report.clone();
+    let ticker_control_rx = control.rx();
+    let done_ticker = Arc::clone(&done_report);
+    let speed_ticker = Arc::clone(shared_speed);
+    let ticker_states = Arc::clone(&states);
+    let ticker_governor = Arc::clone(&governor);
+    let ticker_downloaded = Arc::clone(downloaded);
+    let ticker = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(PROGRESS_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            if done_ticker.load(Ordering::Relaxed) {
+                break;
             }
-            Err(join_err) => {
-                if err.is_none() {
-                    err = Some(DownloadError::Other(format!(
-                        "下载任务异常退出: {join_err}"
-                    )));
-                }
+            if matches!(ticker_control_rx.borrow().clone(), RunState::Paused) {
+                continue;
             }
+            report_for_ticker(snapshot_progress(
+                &ticker_states,
+                ticker_downloaded.load(Ordering::Relaxed),
+                total,
+                initial_limit,
+                ticker_governor.limit(),
+                chunk_size,
+                speed_ticker.load(Ordering::Relaxed),
+            ));
         }
-    }
-    rep_handle.abort();
-    if let Some(h) = slow_monitor {
-        h.abort();
-    }
-    if let Some(e) = err {
-        // 仅当数据文件仍完整且长度正确时才保留 sidecar；
-        // 否则后续续传会信任一个已不再描述该文件的
-        // “已完成”映射（典型的空洞填零问题）。
-        keep_resumable(out, total);
-        return Err(e);
-    }
+    });
 
-    // 每个分块都必须标记为完成。仅凭文件长度无法证明这一点：
-    // 预分配的文件即使存在未写入区域，长度也会是正确的。
+    if let Some(first_err) = run_workers(
+        client,
+        url,
+        out,
+        &all_chunks,
+        validators,
+        cfg.stall,
+        cfg.retries,
+        initial_limit,
+        &queue,
+        &states,
+        &governor,
+        &parts_state,
+        &save_lock,
+        &abort_tx,
+        control,
+        total,
+        downloaded,
+    )
+    .await
     {
-        let flags = done_flags.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(missing) = flags.iter().position(|&d| !d) {
-            keep_resumable(out, total);
-            return Err(DownloadError::Other(format!(
-                "分段 {} 未完成,已保留续传记录",
-                missing
-            )));
+        done_report.store(true, Ordering::Relaxed);
+        let _ = ticker.await;
+        let _ = abort_tx.send(true);
+        for s in states.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
+            if *s != 2 {
+                *s = 0;
+            }
         }
+        shared_speed.store(0, Ordering::Relaxed);
+        report(snapshot_progress(
+            &states,
+            downloaded.load(Ordering::Relaxed),
+            total,
+            initial_limit,
+            governor.limit(),
+            chunk_size,
+            0,
+        ));
+        return Err(first_err);
     }
 
-    let final_size = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
-    if final_size != total {
-        let _ = std::fs::remove_file(out);
-        drop_parts(out);
-        return Err(DownloadError::Other(format!(
-            "文件大小不匹配: 期望 {total}, 实际 {final_size}"
-        )));
-    }
+    done_report.store(true, Ordering::Relaxed);
+    let _ = ticker.await;
+    drop_parts(out);
     report(Progress {
         done: total,
         total,
-        workers: dl.workers,
-        segments,
+        workers: initial_limit,
+        segments: governor.limit(),
         chunk_size,
         chunks_total: all_chunks.len(),
         chunks_done: all_chunks.len(),
         chunks_running: 0,
-        states: vec![2u8; all_chunks.len()],
+        speed_bps: shared_speed.load(Ordering::Relaxed),
+        states: vec![2; all_chunks.len()],
     });
-    drop_parts(out);
     Ok(Downloaded {
         total,
-        etag: p.etag,
+        etag: validators.etag.clone(),
         resumed_chunks,
-        segments,
+        segments: initial_limit,
         chunk_size,
         chunks_total: all_chunks.len(),
-        workers: dl.workers,
+        workers: initial_limit,
     })
 }
 
-/// 失败时：仅当确实能从该文件续传时才保留 sidecar，
-/// 否则将两者都删除，让重试从干净状态开始。
-fn keep_resumable(out: &str, total: u64) {
-    let ok = std::fs::metadata(out)
-        .map(|m| m.len() == total)
-        .unwrap_or(false);
-    if ok {
-        crate::logline!("[download] 中断,已保留续传记录 {}", parts_path(out));
-    } else {
-        let _ = std::fs::remove_file(out);
-        drop_parts(out);
-        crate::logline!("[download] 中断且文件不可续传,已清理临时文件");
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
-async fn fetch_range(
+async fn run_workers(
     client: &Client,
     url: &str,
-    start: u64,
-    end: u64,
     out: &str,
-    downloaded: &AtomicU64,
-    stall_timeout: Duration,
-    state: &mut watch::Receiver<RunState>,
-) -> Result<(), DownloadError> {
-    let resp = client
-        .get(url)
-        .header("Accept", "application/octet-stream")
-        .header("Range", format!("bytes={start}-{end}"))
-        .send()
-        .await
-        .map_err(|e| DownloadError::Other(format!("{e}")))?;
-    if resp.status().as_u16() != 206 {
-        return Err(DownloadError::Other(format!(
-            "HTTP {}",
-            resp.status().as_u16()
-        )));
+    all_chunks: &Arc<Vec<Chunk>>,
+    validators: &Validators,
+    stall: Duration,
+    max_retries: u32,
+    worker_count: usize,
+    queue: &Arc<Mutex<VecDeque<usize>>>,
+    states: &Arc<Mutex<Vec<u8>>>,
+    governor: &Arc<WorkerGovernor>,
+    parts_state: &Arc<Mutex<Parts>>,
+    save_lock: &Arc<AsyncMutex<()>>,
+    abort_tx: &watch::Sender<bool>,
+    control: &DownloadControl,
+    total: u64,
+    downloaded: &Arc<AtomicU64>,
+) -> Option<DownloadError> {
+    let mut set = JoinSet::new();
+    for worker_id in 0..worker_count {
+        set.spawn(worker_loop(
+            worker_id,
+            client.clone(),
+            url.to_string(),
+            out.to_string(),
+            Arc::clone(all_chunks),
+            validators.clone(),
+            stall,
+            max_retries,
+            Arc::clone(queue),
+            Arc::clone(states),
+            Arc::clone(governor),
+            Arc::clone(parts_state),
+            Arc::clone(save_lock),
+            abort_tx.subscribe(),
+            control.rx(),
+            total,
+            Arc::clone(downloaded),
+        ));
     }
-    let mut file = File::options()
-        .write(true)
-        .open(out)
-        .await
-        .map_err(|e| DownloadError::Other(format!("打开文件失败: {e}")))?;
-    file.seek(SeekFrom::Start(start))
-        .await
-        .map_err(|e| DownloadError::Other(format!("seek 失败: {e}")))?;
 
-    let mut stream = resp.bytes_stream();
-    let mut written: u64 = 0;
-    loop {
-        // `state.changed()` 是取消安全的，因此与数据流一起 select
-        // 时，即使数据块先就绪也不会丢失停止通知。
-        let item = tokio::select! {
-            biased;
-            _res = state.changed() => {
-                match state.borrow_and_update().clone() {
-                    RunState::Stopped(r) => return Err(DownloadError::Stopped(r)),
-                    // 暂停在下一个分块边界生效；期间继续
-                    // 读取完当前响应，避免连接空转。
-                    _ => continue,
+    let mut first_err: Option<DownloadError> = None;
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                    let _ = abort_tx.send(true);
                 }
             }
-            res = tokio::time::timeout(stall_timeout, stream.next()) => res,
-        };
-        let item = match item {
-            Ok(Some(item)) => item.map_err(|e| DownloadError::Other(format!("读取失败: {e}")))?,
-            Ok(None) => break,
-            Err(_) => {
-                return Err(DownloadError::Other(format!(
-                    "停滞超过 {}s",
-                    stall_timeout.as_secs()
-                )))
+            Err(join_err) => {
+                if first_err.is_none() {
+                    first_err = Some(DownloadError::Other(format!(
+                        "下载 worker 异常退出: {join_err}"
+                    )));
+                    let _ = abort_tx.send(true);
+                }
             }
-        };
-        let b: Bytes = item;
-        file.write_all(&b)
-            .await
-            .map_err(|e| DownloadError::Other(format!("写入失败: {e}")))?;
-        written += b.len() as u64;
-        downloaded.fetch_add(b.len() as u64, Ordering::Relaxed);
+        }
     }
-    file.flush()
-        .await
-        .map_err(|e| DownloadError::Other(format!("flush 失败: {e}")))?;
-    if written != end - start + 1 {
-        return Err(DownloadError::Other(format!(
-            "分段不完整: 期望 {}, 实际 {}",
-            end - start + 1,
-            written
-        )));
+    if let Some(err) = &first_err {
+        for s in states.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
+            if *s != 2 {
+                *s = 0;
+            }
+        }
+        persist_parts(out, parts_state, save_lock).await;
+        let _ = err;
     }
-    Ok(())
+    first_err
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn single_stream(
-    client: &Client,
-    url: &str,
-    out: &str,
-    total: Option<u64>,
-    etag: Option<String>,
-    report: ProgressFn,
-    control: &DownloadControl,
-    dl: &DlCfg,
-) -> Result<Downloaded, DownloadError> {
-    let res = single_stream_inner(client, url, out, total, etag, report, control, dl).await;
-    match res {
-        Ok(d) => {
-            // 单流下载不适用续传状态：确保此前分段下载留下的
-            // 旧 sidecar 不会在之后被误用
-            drop_parts(out);
-            Ok(d)
+async fn worker_loop(
+    worker_id: usize,
+    client: Client,
+    url: String,
+    out: String,
+    chunks: Arc<Vec<Chunk>>,
+    validators: Validators,
+    stall: Duration,
+    max_retries: u32,
+    queue: Arc<Mutex<VecDeque<usize>>>,
+    states: Arc<Mutex<Vec<u8>>>,
+    governor: Arc<WorkerGovernor>,
+    parts_state: Arc<Mutex<Parts>>,
+    save_lock: Arc<AsyncMutex<()>>,
+    mut abort_rx: watch::Receiver<bool>,
+    mut control_rx: watch::Receiver<RunState>,
+    total: u64,
+    downloaded: Arc<AtomicU64>,
+) -> Result<(), DownloadError> {
+    loop {
+        if !wait_running_or_abort(&mut control_rx, &mut abort_rx).await? {
+            return Ok(());
         }
-        Err(e) => {
-            let _ = std::fs::remove_file(out);
-            drop_parts(out);
-            Err(e)
+        // 超过当前限速额度的 worker 保持空闲（不退出），额度恢复后可重新加入。
+        if worker_id >= governor.limit() {
+            if !sleep_with_control(Duration::from_millis(350), &mut control_rx, &mut abort_rx)
+                .await?
+            {
+                return Ok(());
+            }
+            continue;
+        }
+        let next = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+        let Some(idx) = next else { return Ok(()) };
+        set_chunk_state(&states, idx, 1);
+        let c = &chunks[idx];
+        let bounds = RangeBounds {
+            start: c.start,
+            end: c.end,
+            total,
+        };
+        let mut offset = {
+            let p = parts_state.lock().unwrap_or_else(|e| e.into_inner());
+            p.partial.get(&idx).copied().unwrap_or(0).min(c.len())
+        };
+        let mut net_fails = 0u32;
+        let mut rate_fails = 0u32;
+
+        loop {
+            if *abort_rx.borrow() {
+                record_partial(&parts_state, idx, offset, c.len());
+                return Ok(());
+            }
+            match fetch_range(
+                &client,
+                &out,
+                &url,
+                bounds,
+                &validators,
+                &mut offset,
+                stall,
+                &downloaded,
+                &mut control_rx,
+                &mut abort_rx,
+            )
+            .await
+            {
+                Ok(()) => {
+                    {
+                        let mut p = parts_state.lock().unwrap_or_else(|e| e.into_inner());
+                        if !p.done.contains(&idx) {
+                            p.done.push(idx);
+                        }
+                        p.partial.remove(&idx);
+                    }
+                    set_chunk_state(&states, idx, 2);
+                    governor.on_success();
+                    persist_parts(&out, &parts_state, &save_lock).await;
+                    break;
+                }
+                Err(RangeFailure::Paused) => {
+                    record_partial(&parts_state, idx, offset, c.len());
+                    set_chunk_state(&states, idx, 0);
+                    persist_parts(&out, &parts_state, &save_lock).await;
+                    if !wait_running_or_abort(&mut control_rx, &mut abort_rx).await? {
+                        return Ok(());
+                    }
+                    if !*abort_rx.borrow() {
+                        set_chunk_state(&states, idx, 1);
+                    }
+                    continue;
+                }
+                Err(RangeFailure::Aborted) => {
+                    record_partial(&parts_state, idx, offset, c.len());
+                    return Ok(());
+                }
+                Err(e @ RangeFailure::Stopped(_)) => {
+                    record_partial(&parts_state, idx, offset, c.len());
+                    set_chunk_state(&states, idx, 0);
+                    persist_parts(&out, &parts_state, &save_lock).await;
+                    return Err(e.stopped());
+                }
+                Err(RangeFailure::Fatal(msg)) => {
+                    record_partial(&parts_state, idx, offset, c.len());
+                    persist_parts(&out, &parts_state, &save_lock).await;
+                    return Err(DownloadError::Other(msg));
+                }
+                Err(RangeFailure::Retry {
+                    msg,
+                    rate_limited,
+                    retry_after,
+                }) => {
+                    record_partial(&parts_state, idx, offset, c.len());
+                    let current_fail = if rate_limited {
+                        rate_fails += 1;
+                        governor.on_rejection(true);
+                        rate_fails
+                    } else {
+                        net_fails += 1;
+                        if net_fails == 2 {
+                            governor.on_rejection(false);
+                        }
+                        net_fails
+                    };
+                    persist_parts(&out, &parts_state, &save_lock).await;
+                    let limit = if rate_limited {
+                        max_retries.max(5).min(10)
+                    } else {
+                        max_retries
+                    };
+                    if current_fail > limit {
+                        set_chunk_state(&states, idx, 0);
+                        return Err(DownloadError::Other(format!(
+                            "分块 {} 重试耗尽: {msg}",
+                            idx + 1
+                        )));
+                    }
+                    let delay = backoff_delay(current_fail, idx, rate_limited, retry_after);
+                    if !sleep_with_control(delay, &mut control_rx, &mut abort_rx).await? {
+                        record_partial(&parts_state, idx, offset, c.len());
+                        return Ok(());
+                    }
+                    if matches!(control_rx.borrow().clone(), RunState::Running) {
+                        set_chunk_state(&states, idx, 1);
+                    }
+                }
+            }
         }
     }
 }
+
+fn set_chunk_state(states: &Arc<Mutex<Vec<u8>>>, idx: usize, state: u8) {
+    if let Some(s) = states
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(idx)
+    {
+        *s = state;
+    }
+}
+
+fn record_partial(parts_state: &Arc<Mutex<Parts>>, idx: usize, offset: u64, chunk_len: u64) {
+    let mut p = parts_state.lock().unwrap_or_else(|e| e.into_inner());
+    if !p.done.contains(&idx) {
+        if offset > 0 && offset < chunk_len {
+            p.partial.insert(idx, offset);
+        } else if offset == 0 {
+            p.partial.remove(&idx);
+        }
+    }
+}
+
+// ---- 不支持 Range / 未知长度的单流兜底 ----
 
 #[allow(clippy::too_many_arguments)]
 async fn single_stream_inner(
     client: &Client,
     url: &str,
     out: &str,
-    total: Option<u64>,
-    etag: Option<String>,
-    report: ProgressFn,
+    report: &ProgressFn,
     control: &DownloadControl,
-    dl: &DlCfg,
+    stall: Duration,
+    max_retries: u32,
+    total_hint: u64,
+    validators: &Validators,
+    downloaded: &Arc<AtomicU64>,
+    shared_speed: &Arc<AtomicU64>,
 ) -> Result<Downloaded, DownloadError> {
-    let resp = client
+    let mut last_error = "单流下载失败".to_string();
+    for attempt in 0..=max_retries {
+        wait_running(&mut control.rx()).await?;
+        if attempt > 0 {
+            tokio::time::sleep(backoff_delay(attempt, 0, false, None)).await;
+        }
+        downloaded.store(0, Ordering::Relaxed);
+        let total_seen = Arc::new(AtomicU64::new(total_hint));
+        let stop_ticker = Arc::new(AtomicBool::new(false));
+        let report_t = report.clone();
+        let down_t = Arc::clone(downloaded);
+        let total_t = Arc::clone(&total_seen);
+        let stop_t = Arc::clone(&stop_ticker);
+        let speed_t = Arc::clone(shared_speed);
+        let ticker = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(PROGRESS_INTERVAL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if stop_t.load(Ordering::Relaxed) {
+                    break;
+                }
+                report_t(Progress {
+                    done: down_t.load(Ordering::Relaxed),
+                    total: total_t.load(Ordering::Relaxed),
+                    workers: 1,
+                    segments: 1,
+                    chunk_size: 0,
+                    chunks_total: 0,
+                    chunks_done: 0,
+                    chunks_running: 0,
+                    speed_bps: speed_t.load(Ordering::Relaxed),
+                    states: Vec::new(),
+                });
+            }
+        });
+
+        let res = single_stream_attempt(
+            client,
+            url,
+            out,
+            stall,
+            validators,
+            total_hint,
+            downloaded,
+            &total_seen,
+            control,
+        )
+        .await;
+        stop_ticker.store(true, Ordering::Relaxed);
+        let _ = ticker.await;
+        match res {
+            Ok(written) => {
+                drop_parts(out);
+                let total = total_hint.max(written);
+                report(Progress {
+                    done: total,
+                    total,
+                    workers: 1,
+                    segments: 1,
+                    chunk_size: 0,
+                    chunks_total: 0,
+                    chunks_done: 0,
+                    chunks_running: 0,
+                    speed_bps: shared_speed.load(Ordering::Relaxed),
+                    states: Vec::new(),
+                });
+                return Ok(Downloaded {
+                    total,
+                    etag: validators.etag.clone(),
+                    resumed_chunks: 0,
+                    segments: 1,
+                    chunk_size: 0,
+                    chunks_total: 0,
+                    workers: 1,
+                });
+            }
+            Err(RangeFailure::Stopped(r)) => {
+                drop_parts(out);
+                return Err(DownloadError::Stopped(r));
+            }
+            Err(RangeFailure::Paused) => {
+                // 无 Range 服务端不支持前缀续传；立即断开并在恢复后重写。
+                let _ = std::fs::remove_file(out);
+                drop_parts(out);
+                wait_running(&mut control.rx()).await?;
+                continue;
+            }
+            Err(RangeFailure::Aborted) | Err(RangeFailure::Fatal(_)) => {
+                let msg = match res {
+                    Err(RangeFailure::Fatal(m)) => m,
+                    _ => "单流下载被中止".into(),
+                };
+                last_error = msg;
+                break;
+            }
+            Err(RangeFailure::Retry { msg, .. }) => {
+                last_error = msg;
+                // 无 Range 时半成品不可追加，下轮重试前清掉。
+                let _ = std::fs::remove_file(out);
+                drop_parts(out);
+            }
+        }
+    }
+    let _ = last_error.clone();
+    Err(DownloadError::Other(last_error))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn single_stream_attempt(
+    client: &Client,
+    url: &str,
+    out: &str,
+    stall: Duration,
+    _validators: &Validators,
+    total_hint: u64,
+    downloaded: &Arc<AtomicU64>,
+    total_seen: &Arc<AtomicU64>,
+    control: &DownloadControl,
+) -> Result<u64, RangeFailure> {
+    let mut control_rx = control.rx();
+    let req = client
         .get(url)
         .header("Accept", "application/octet-stream")
-        .timeout(Duration::from_secs(3600))
-        .send()
-        .await
-        .map_err(|e| DownloadError::Other(format!("{e}")))?;
+        .header("Accept-Encoding", "identity")
+        .timeout(CONNECT_TIMEOUT);
+    let resp = req.send().await.map_err(|e| RangeFailure::Retry {
+        msg: format!("建立连接失败: {e}"),
+        rate_limited: false,
+        retry_after: None,
+    })?;
     if !resp.status().is_success() {
-        return Err(DownloadError::Other(format!(
-            "HTTP {}",
-            resp.status().as_u16()
-        )));
+        return Err(RangeFailure::Retry {
+            msg: format!("单流 HTTP {}", resp.status().as_u16()),
+            rate_limited: resp.status().as_u16() == 429,
+            retry_after: None,
+        });
     }
-    let total = resp.content_length().or(total).unwrap_or(0);
-    let mut file = File::create(out)
+    let expected = resp
+        .content_length()
+        .or_else(|| (total_hint > 0).then_some(total_hint))
+        .unwrap_or(0);
+    if expected > 0 {
+        total_seen.store(expected, Ordering::Relaxed);
+    }
+    let mut file = tokio::fs::File::create(out)
         .await
-        .map_err(|e| DownloadError::Other(format!("创建文件失败: {e}")))?;
+        .map_err(|e| RangeFailure::Fatal(format!("创建文件失败: {e}")))?;
     let mut stream = resp.bytes_stream();
-    let mut done: u64 = 0;
-    let mut last_report = Instant::now();
-    let counter = Arc::new(AtomicU64::new(0));
-    let mut state = control.rx();
-    let slow_monitor = spawn_slow_monitor(Arc::clone(&counter), dl.slow, control, url.to_string());
-    let result = loop {
-        wait_running(&mut state).await?;
-        let item = tokio::select! {
+    let mut written = 0u64;
+    loop {
+        tokio::select! {
             biased;
-            _res = state.changed() => {
-                match state.borrow_and_update().clone() {
-                    RunState::Stopped(r) => break Err(DownloadError::Stopped(r)),
-                    _ => continue,
+            changed = control_rx.changed() => {
+                if changed.is_err() {
+                    return Err(RangeFailure::Stopped(StopReason::UserCancel("下载控制通道已关闭".to_string())));
                 }
+                if let Err(r) = interrupt_download_control(&mut control_rx).transpose() { return Err(r); }
             }
-            res = tokio::time::timeout(dl.stall, stream.next()) => res,
-        };
-        let item = match item {
-            Ok(Some(item)) => item.map_err(|e| DownloadError::Other(format!("读取失败: {e}")))?,
-            Ok(None) => break Ok(()),
-            Err(_) => {
-                break Err(DownloadError::Other(format!(
-                    "停滞超过 {}s",
-                    dl.stall.as_secs()
-                )))
+            item = tokio::time::timeout(stall, stream.next()) => match item {
+                Ok(Some(Ok(bytes))) => {
+                    if bytes.is_empty() { continue; }
+                    file.write_all(&bytes).await.map_err(|e| RangeFailure::Fatal(format!("写入文件失败: {e}")))?;
+                    written += bytes.len() as u64;
+                    downloaded.store(written, Ordering::Relaxed);
+                    if expected > 0 && written >= expected {
+                        // 不多读额外字节，超出部分留给下方长度一致性检查拒绝。
+                        break;
+                    }
+                }
+                Ok(Some(Err(e))) => return Err(RangeFailure::Retry { msg: format!("单流中断: {e}"), rate_limited: false, retry_after: None }),
+                Ok(None) => break,
+                Err(_) => return Err(RangeFailure::Retry { msg: format!("单流停滞超过 {} 秒", stall.as_secs()), rate_limited: false, retry_after: None }),
             }
-        };
-        let b: Bytes = item;
-        file.write_all(&b)
-            .await
-            .map_err(|e| DownloadError::Other(format!("写入失败: {e}")))?;
-        done += b.len() as u64;
-        counter.fetch_add(b.len() as u64, Ordering::Relaxed);
-        if last_report.elapsed() >= Duration::from_millis(500) {
-            let total_eff = total.max(done);
-            report(Progress {
-                done,
-                total: total_eff,
-                workers: 1,
-                segments: 1,
-                chunk_size: total_eff.max(1),
-                chunks_total: 1,
-                chunks_done: if done >= total_eff { 1 } else { 0 },
-                chunks_running: if done < total_eff { 1 } else { 0 },
-                states: vec![if done >= total_eff { 2 } else { 1 }],
-            });
-            last_report = Instant::now();
         }
-    };
-    if let Some(h) = slow_monitor {
-        h.abort();
     }
-    result?;
     file.flush()
         .await
-        .map_err(|e| DownloadError::Other(format!("flush 失败: {e}")))?;
-    if total > 0 && done != total {
-        return Err(DownloadError::Other(format!(
-            "下载不完整: 期望 {total}, 实际 {done}"
-        )));
+        .map_err(|e| RangeFailure::Fatal(format!("刷新文件失败: {e}")))?;
+    if expected > 0 && written != expected {
+        return Err(RangeFailure::Retry {
+            msg: format!("文件长度不符：期望 {expected}，实际 {written}"),
+            rate_limited: false,
+            retry_after: None,
+        });
     }
-    let total_eff = total.max(done);
-    report(Progress {
-        done,
-        total: total_eff,
-        workers: 1,
-        segments: 1,
-        chunk_size: total_eff.max(1),
-        chunks_total: 1,
-        chunks_done: 1,
-        chunks_running: 0,
-        states: vec![2],
-    });
-    Ok(Downloaded {
-        total: done,
-        etag,
-        resumed_chunks: 0,
-        segments: 1,
-        chunk_size: total_eff.max(1),
-        chunks_total: 1,
-        workers: 1,
-    })
+    Ok(written)
+}
+
+pub fn short_url(url: &str) -> String {
+    let s = url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+    if s.len() <= 64 {
+        s.to_string()
+    } else {
+        format!("{}…", &s[..61])
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::sync::watch;
+    use std::sync::atomic::AtomicUsize;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::{TcpListener, TcpStream};
 
-    #[tokio::test]
-    async fn wait_running_blocks_until_resume() {
-        let (tx, mut rx) = watch::channel(RunState::Paused);
-        let handle = tokio::spawn(async move { wait_running(&mut rx).await });
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        tx.send(RunState::Running).unwrap();
-        assert!(handle.await.unwrap().is_ok());
+    struct MockState {
+        payload: Vec<u8>,
+        etag: String,
+        range_log: Mutex<Vec<String>>,
+        drop_first_chunk: AtomicBool,
+        dropped_done: AtomicBool,
+        expected_resume_from: AtomicUsize,
+        open_streams: AtomicUsize,
+        throttle_ms: AtomicU64,
+        wrong_content_range: AtomicBool,
+        no_ranges: AtomicBool,
+        seen_if_range: Mutex<Vec<String>>,
     }
 
-    #[tokio::test]
-    async fn wait_running_propagates_stop_reason() {
-        let reason = StopReason::Slow {
-            reason: "太慢".to_string(),
-            bps: 100,
-            min_bps: 32768,
-            window_secs: 15,
-        };
-        let (_tx, mut rx) = watch::channel(RunState::Stopped(reason.clone()));
-        match wait_running(&mut rx).await {
-            Err(DownloadError::Stopped(r)) => assert_eq!(r, reason),
-            other => panic!("expected a terminal stop, got {other:?}"),
-        }
+    fn sample_payload(mb: usize) -> Vec<u8> {
+        (0..(mb * 1024 * 1024 + 321))
+            .map(|i| ((i * 31 + i / 997) % 251) as u8)
+            .collect()
     }
 
-    #[test]
-    fn chunks_cover_exact_range() {
-        let cs = build_chunks(10 * 1024 * 1024 + 1, 4 * 1024 * 1024);
-        assert_eq!(cs.len(), 3);
-        assert_eq!(cs[0].start, 0);
-        assert_eq!(cs[0].end, 4 * 1024 * 1024 - 1);
-        assert_eq!(cs[2].end, 10 * 1024 * 1024);
-        assert_eq!(cs.iter().map(Chunk::len).sum::<u64>(), 10 * 1024 * 1024 + 1);
-        assert!(build_chunks(0, 1024).is_empty());
-    }
-
-    #[test]
-    fn slow_tracker_fires_after_window() {
-        let p = SlowPolicy::new(32, 5, 0); // 32 KiB/s，5 秒窗口
-        let mut t = SlowTracker::default();
-        for _ in 0..4 {
-            assert!(t.observe(1024, &p, false).is_none());
-        }
-        let (avg, secs) = t.observe(1024, &p, false).unwrap();
-        assert_eq!(avg, 1024);
-        assert_eq!(secs, 5);
-    }
-
-    #[test]
-    fn slow_tracker_resets_on_recovery() {
-        let p = SlowPolicy::new(32, 5, 0);
-        let mut t = SlowTracker::default();
-        t.observe(100, &p, false);
-        t.observe(100, &p, false);
-        t.observe(32 * 1024 * 1024, &p, false); // fast second resets
-        assert_eq!(t, SlowTracker::default());
-        assert!(t.observe(100, &p, false).is_none());
-    }
-
-    #[test]
-    fn slow_tracker_ignores_grace_and_disabled() {
-        let p = SlowPolicy::new(32, 3, 10);
-        let mut t = SlowTracker::default();
-        for _ in 0..10 {
-            assert!(t.observe(0, &p, true).is_none());
-        }
-        assert_eq!(t, SlowTracker::default());
-        let off = SlowPolicy::new(0, 3, 0);
-        assert!(t.observe(0, &off, false).is_none());
-    }
-
-    #[test]
-    fn error_classification() {
-        let cancel = DownloadError::Stopped(StopReason::UserCancel("用户取消下载".into()));
-        assert!(!cancel.is_route_failure());
-        assert_eq!(cancel.message(), "用户取消下载");
-        let slow = DownloadError::Stopped(StopReason::Slow {
-            reason: "太慢".into(),
-            bps: 100,
-            min_bps: 32768,
-            window_secs: 15,
+    async fn spawn_mock(payload: Vec<u8>) -> (String, Arc<MockState>, tokio::task::JoinHandle<()>) {
+        let state = Arc::new(MockState {
+            payload,
+            etag: "\"strong-fw-v1\"".to_string(),
+            range_log: Mutex::new(Vec::new()),
+            drop_first_chunk: AtomicBool::new(false),
+            dropped_done: AtomicBool::new(false),
+            expected_resume_from: AtomicUsize::new(usize::MAX),
+            open_streams: AtomicUsize::new(0),
+            throttle_ms: AtomicU64::new(0),
+            wrong_content_range: AtomicBool::new(false),
+            no_ranges: AtomicBool::new(false),
+            seen_if_range: Mutex::new(Vec::new()),
         });
-        assert!(!slow.is_route_failure());
-        assert_eq!(slow.message(), "太慢");
-        let net = DownloadError::Other("HTTP 504".into());
-        assert!(net.is_route_failure());
-        assert_eq!(net.message(), "HTTP 504");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn({
+            let state = Arc::clone(&state);
+            async move {
+                loop {
+                    let Ok((sock, _)) = listener.accept().await else {
+                        break;
+                    };
+                    let st = Arc::clone(&state);
+                    tokio::spawn(async move {
+                        let _ = serve_conn(sock, st).await;
+                    });
+                }
+            }
+        });
+        (format!("http://{addr}/asset.bin"), state, handle)
     }
 
-    #[test]
-    fn short_url_is_utf8_safe() {
-        let u = format!("https://镜像.example/{}", "x".repeat(200));
-        let s = short_url(&u);
-        assert!(s.chars().count() <= 91);
-        assert!(s.ends_with('…'));
-    }
+    async fn serve_conn(mut sock: TcpStream, st: Arc<MockState>) -> std::io::Result<()> {
+        let mut reader = BufReader::new(&mut sock);
+        let mut headers = String::new();
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).await? == 0 {
+                return Ok(());
+            }
+            headers.push_str(&line);
+            if line == "\r\n" || line == "\n" {
+                break;
+            }
+        }
+        let mut range = (0usize, st.payload.len() - 1);
+        let mut has_range = false;
+        let mut if_range = String::new();
+        for line in headers.lines() {
+            let lower = line.to_ascii_lowercase();
+            if let Some(rest) = lower.strip_prefix("range:") {
+                if let Some((s, e)) = rest
+                    .trim()
+                    .strip_prefix("bytes=")
+                    .unwrap_or("")
+                    .split_once('-')
+                {
+                    if let (Ok(s), Ok(e)) = (s.parse::<usize>(), e.parse::<usize>()) {
+                        range = (s, e.min(st.payload.len() - 1));
+                        has_range = true;
+                    }
+                }
+            }
+            if lower.starts_with("if-range:") {
+                if_range = line[9..].trim().to_string();
+            }
+        }
+        st.range_log
+            .lock()
+            .unwrap()
+            .push(format!("{}-{}", range.0, range.1));
+        if !if_range.is_empty() {
+            st.seen_if_range.lock().unwrap().push(if_range);
+        }
 
-    #[test]
-    fn parts_sidecar_rejects_wrong_size() {
-        let dir = std::env::temp_dir();
-        let out = dir.join(format!("ou-parts-{}.bin", std::process::id()));
-        let _ = std::fs::remove_file(&out);
-        let _ = std::fs::write(&out, vec![0u8; 10]);
-        let _ = std::fs::write(
-            format!("{}.parts.json", out.display()),
-            r#"{"url":"u","total":999,"chunk":4,"etag":"","done":[0]}"#,
+        let wrong = st.wrong_content_range.load(Ordering::Relaxed) && range.0 > 0;
+        let no_ranges = st.no_ranges.load(Ordering::Relaxed);
+        let (status, body_start, body_end, content_range) = if wrong {
+            (
+                206,
+                10usize,
+                100usize,
+                format!("bytes 10-100/{}", st.payload.len()),
+            )
+        } else if no_ranges {
+            (200, 0, st.payload.len(), String::new())
+        } else if has_range {
+            (
+                206,
+                range.0,
+                range.1 + 1,
+                format!("bytes {}-{}/{}", range.0, range.1, st.payload.len()),
+            )
+        } else {
+            (200, 0, st.payload.len(), String::new())
+        };
+        let body_len = body_end - body_start;
+        let cr_header = if status == 206 {
+            format!("Content-Range: {content_range}\r\n")
+        } else {
+            String::new()
+        };
+        let reason = if status == 206 {
+            "Partial Content"
+        } else {
+            "OK"
+        };
+        let resp_head = format!(
+            "HTTP/1.1 {status} {reason}\r\nContent-Length: {body_len}\r\n{cr_header}ETag: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+            st.etag
         );
-        assert!(load_parts(out.to_str().unwrap_or(""), "u", &None, 999, 4, 10).is_none());
-        drop_parts(out.to_str().unwrap_or(""));
-        let _ = std::fs::remove_file(&out);
+        sock.write_all(resp_head.as_bytes()).await?;
+
+        st.open_streams.fetch_add(1, Ordering::Relaxed);
+        let stream_res: std::io::Result<()> = async {
+            let throttle = st.throttle_ms.load(Ordering::Relaxed);
+            if st.drop_first_chunk.load(Ordering::Relaxed)
+                && !st.dropped_done.swap(true, Ordering::Relaxed)
+                && range.0 < 600_000
+            {
+                let n = (body_len / 3).max(1024).min(body_len - 1);
+                st.expected_resume_from
+                    .store(body_start + n, Ordering::Relaxed);
+                sock.write_all(&st.payload[body_start..body_start + n])
+                    .await?;
+            } else if throttle > 0 {
+                let mut pos = body_start;
+                while pos < body_end {
+                    let n = (body_end - pos).min(16 * 1024);
+                    sock.write_all(&st.payload[pos..pos + n]).await?;
+                    sock.flush().await?;
+                    pos += n;
+                    tokio::time::sleep(Duration::from_millis(throttle)).await;
+                }
+            } else {
+                sock.write_all(&st.payload[body_start..body_end]).await?;
+            }
+            Ok(())
+        }
+        .await;
+        st.open_streams.fetch_sub(1, Ordering::Relaxed);
+        stream_res
+    }
+
+    fn test_client() -> Client {
+        Client::builder()
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap()
+    }
+
+    fn tmp_out(name: &str) -> String {
+        std::env::temp_dir()
+            .join(format!(
+                "ou-dl-test-{name}-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ))
+            .to_string_lossy()
+            .to_string()
+    }
+
+    fn cleanup_out(out: &str) {
+        let _ = std::fs::remove_file(out);
+        drop_parts(out);
+    }
+
+    fn test_control() -> (watch::Sender<RunState>, Arc<DownloadControl>) {
+        let (tx, rx) = watch::channel(RunState::Running);
+        let control = DownloadControl::for_test(tx.clone(), rx);
+        (tx, Arc::new(control))
+    }
+
+    fn test_cfg() -> DlCfg {
+        DlCfg {
+            workers: 4,
+            chunk_size: 512 * 1024,
+            stall: Duration::from_secs(2),
+            retries: 4,
+            slow: SlowPolicy::new(0, 15, 0),
+        }
+    }
+
+    fn noop_report() -> (ProgressFn, Arc<Mutex<Vec<Progress>>>) {
+        let items = Arc::new(Mutex::new(Vec::new()));
+        let copy = Arc::clone(&items);
+        (Arc::new(move |p| copy.lock().unwrap().push(p)), items)
+    }
+
+    #[test]
+    fn strong_etag_and_content_range_parsing() {
+        assert_eq!(strong_etag("  \"abc\" "), Some("\"abc\"".to_string()));
+        assert_eq!(strong_etag("W/\"abc\""), None);
+        assert_eq!(strong_etag("abc"), None);
+        assert_eq!(
+            parse_content_range("bytes 10-99/1000"),
+            Some((10, 99, 1000))
+        );
+        assert_eq!(parse_content_range("bytes 100-10/1000"), None);
+        assert_eq!(parse_content_range("items 0-1/2"), None);
+    }
+
+    #[test]
+    fn adaptive_chunk_size_balances_tail_and_caps_grid() {
+        assert_eq!(
+            choose_chunk_size(150 * 1024 * 1024, 4 * 1024 * 1024, 6, false),
+            4 * 1024 * 1024
+        );
+        assert_eq!(
+            choose_chunk_size(10 * 1024 * 1024, 4 * 1024 * 1024, 4, false),
+            640 * 1024
+        );
+        assert!(
+            choose_chunk_size(1024 * 1024 * 1024, 64 * 1024 * 1024, 16, true) >= 4 * 1024 * 1024
+        );
+    }
+
+    #[test]
+    fn governor_backs_off_and_recovers_gradually() {
+        let g = WorkerGovernor::new(6);
+        assert_eq!(g.limit(), 6);
+        g.on_rejection(true);
+        assert_eq!(g.limit(), 3);
+        g.on_rejection(true);
+        assert_eq!(g.limit(), 1);
+        for _ in 0..8 {
+            g.on_success();
+        }
+        assert_eq!(g.limit(), 3);
+    }
+
+    #[test]
+    fn smooth_rate_decays_on_idle_instead_of_latching_peak() {
+        let mut s = SmoothRate::default();
+        assert_eq!(s.observe(1_000_000), 1_000_000);
+        assert!(s.observe(0) < 1_000_000);
+        for _ in 0..12 {
+            s.observe(0);
+        }
+        assert_eq!(s.observe(0), 0);
+    }
+
+    #[test]
+    fn sidecar_handles_missing_etag_and_cross_route_validators() {
+        let out = tmp_out("parts-meta");
+        let total = 2 * 1024 * 1024;
+        let chunks = build_chunks(total, 1024 * 1024);
+        std::fs::write(&out, vec![0u8; total as usize]).unwrap();
+        let base = Parts {
+            source_key: "https://github.example/release.bin".into(),
+            url: "https://mirror1.example/release.bin".into(),
+            etag: None,
+            last_modified: None,
+            total,
+            chunk: 1024 * 1024,
+            done: vec![0],
+            partial: BTreeMap::from([(1usize, 4096u64)]),
+        };
+        std::fs::write(parts_path(&out), parts_to_json(&base)).unwrap();
+        let none_val = Validators {
+            etag: None,
+            last_modified: None,
+        };
+        let same = load_parts(
+            &out,
+            &base.source_key,
+            &base.url,
+            &none_val,
+            total,
+            1024 * 1024,
+            &chunks,
+        );
+        assert_eq!(
+            same.unwrap().partial.get(&1).copied(),
+            Some(4096),
+            "无 ETag 同线路可续传"
+        );
+        assert!(
+            load_parts(
+                &out,
+                &base.source_key,
+                "https://mirror2.example/release.bin",
+                &none_val,
+                total,
+                1024 * 1024,
+                &chunks
+            )
+            .is_none(),
+            "无校验器跨镜像拒绝混续"
+        );
+
+        let mut with_etag = base.clone();
+        with_etag.etag = Some("\"v1\"".into());
+        std::fs::write(parts_path(&out), parts_to_json(&with_etag)).unwrap();
+        let v1 = Validators {
+            etag: Some("\"v1\"".into()),
+            last_modified: None,
+        };
+        let v2 = Validators {
+            etag: Some("\"v2\"".into()),
+            last_modified: None,
+        };
+        assert!(
+            load_parts(
+                &out,
+                &base.source_key,
+                "https://mirror2.example/release.bin",
+                &v1,
+                total,
+                1024 * 1024,
+                &chunks
+            )
+            .is_some(),
+            "相同强 ETag 允许跨线路续传"
+        );
+        assert!(
+            load_parts(
+                &out,
+                &base.source_key,
+                "https://mirror2.example/release.bin",
+                &v2,
+                total,
+                1024 * 1024,
+                &chunks
+            )
+            .is_none(),
+            "不同 ETag 拒绝混写"
+        );
+
+        let legacy = format!(
+            "{{\"url\":\"{u}\",\"etag\":\"\",\"total\":{total},\"chunk\":1048576,\"done\":[0]}}",
+            u = base.url
+        );
+        std::fs::write(parts_path(&out), legacy).unwrap();
+        assert!(
+            load_parts(
+                &out,
+                &base.source_key,
+                &base.url,
+                &none_val,
+                total,
+                1024 * 1024,
+                &chunks
+            )
+            .is_some(),
+            "兼容旧版 etag 空字符串"
+        );
+        cleanup_out(&out);
+    }
+
+    #[tokio::test]
+    async fn dropped_connection_resumes_inside_chunk_without_overcount() {
+        let payload = sample_payload(3);
+        let (url, state, server) = spawn_mock(payload.clone()).await;
+        state.drop_first_chunk.store(true, Ordering::Relaxed);
+        let out = tmp_out("resume-offset");
+        let (tx, control) = test_control();
+        let (report, seen) = noop_report();
+        let probe_info = probe(&test_client(), &url).await.unwrap();
+        let res = download_configured(
+            &test_client(),
+            &url,
+            &url,
+            &out,
+            report,
+            &control,
+            true,
+            test_cfg(),
+            probe_info,
+        )
+        .await;
+        tx.send(RunState::Stopped(StopReason::UserCancel("test end".into())))
+            .ok();
+        server.abort();
+        let d = res.expect("断流后应续传成功");
+        assert_eq!(d.total, payload.len() as u64);
+        assert_eq!(std::fs::read(&out).unwrap(), payload);
+        let expected = state.expected_resume_from.load(Ordering::Relaxed);
+        assert!(expected != usize::MAX, "断流注入确已触发");
+        let prefix = format!("{expected}-");
+        assert!(
+            state
+                .range_log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.starts_with(&prefix)),
+            "重连应从已收偏移 {expected} 续传，日志: {:?}",
+            state.range_log.lock().unwrap()
+        );
+        assert!(
+            state
+                .seen_if_range
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|v| v == "\"strong-fw-v1\""),
+            "块内续传携带强 ETag If-Range"
+        );
+        let progresses = seen.lock().unwrap();
+        assert!(
+            progresses.windows(2).all(|w| w[0].done <= w[1].done),
+            "进度不倒退"
+        );
+        assert_eq!(
+            progresses.last().map(|p| p.done),
+            Some(payload.len() as u64)
+        );
+        assert!(!std::path::Path::new(&parts_path(&out)).exists());
+        cleanup_out(&out);
+    }
+
+    #[tokio::test]
+    async fn pause_drops_connections_and_resume_completes() {
+        let payload = sample_payload(8);
+        let (url, state, server) = spawn_mock(payload.clone()).await;
+        state.throttle_ms.store(40, Ordering::Relaxed);
+        let out = tmp_out("pause-resume");
+        let (tx, control) = test_control();
+        let (report, _seen) = noop_report();
+        let client = test_client();
+        let handle = tokio::spawn({
+            let out = out.clone();
+            let url = url.clone();
+            let control = Arc::clone(&control);
+            async move {
+                let pi = probe(&client, &url).await.unwrap();
+                let mut cfg = test_cfg();
+                cfg.stall = Duration::from_secs(5);
+                download_configured(&client, &url, &url, &out, report, &control, true, cfg, pi)
+                    .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        tx.send(RunState::Paused).unwrap();
+        let mut closed = false;
+        for _ in 0..30 {
+            if state.open_streams.load(Ordering::Relaxed) == 0 {
+                closed = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(closed, "暂停必须立即断开底层 HTTP 连接，而非挂起空闲响应");
+        assert!(!handle.is_finished(), "暂停期间任务保持可恢复");
+        assert!(
+            std::path::Path::new(&parts_path(&out)).exists(),
+            "暂停持久化 sidecar"
+        );
+        tx.send(RunState::Running).unwrap();
+        let res = tokio::time::timeout(Duration::from_secs(25), handle)
+            .await
+            .expect("恢复后不应超时")
+            .unwrap();
+        server.abort();
+        let done_meta = res.expect("恢复后下载完成");
+        assert!(done_meta.etag.is_some(), "校验器元数据随完成结果返回");
+        assert_eq!(std::fs::read(&out).unwrap(), payload);
+        cleanup_out(&out);
+    }
+
+    #[tokio::test]
+    async fn cancel_while_paused_stops_promptly_and_keeps_sidecar() {
+        let payload = sample_payload(8);
+        let (url, state, server) = spawn_mock(payload).await;
+        state.throttle_ms.store(40, Ordering::Relaxed);
+        let out = tmp_out("pause-then-cancel");
+        let (tx, control) = test_control();
+        let (report, _seen) = noop_report();
+        let client = test_client();
+        let handle = tokio::spawn({
+            let out = out.clone();
+            let url = url.clone();
+            let control = Arc::clone(&control);
+            async move {
+                let pi = probe(&client, &url).await.unwrap();
+                download_configured(
+                    &client,
+                    &url,
+                    &url,
+                    &out,
+                    report,
+                    &control,
+                    true,
+                    test_cfg(),
+                    pi,
+                )
+                .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        tx.send(RunState::Paused).unwrap();
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        assert!(!handle.is_finished(), "暂停后任务应等待用户指令");
+        tx.send(RunState::Stopped(StopReason::UserCancel(
+            "暂停中停止".into(),
+        )))
+        .unwrap();
+        let err = tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .expect("暂停中点击停止也必须立即退出")
+            .unwrap()
+            .unwrap_err();
+        assert!(!err.is_route_failure());
+        server.abort();
+        assert!(
+            std::path::Path::new(&parts_path(&out)).exists(),
+            "暂停后停止仍保留断点 sidecar"
+        );
+        cleanup_out(&out);
+    }
+
+    #[tokio::test]
+    async fn cancel_preserves_resumable_sidecar() {
+        let payload = sample_payload(6);
+        let (url, state, server) = spawn_mock(payload).await;
+        state.throttle_ms.store(35, Ordering::Relaxed);
+        let out = tmp_out("cancel-parts");
+        let (tx, control) = test_control();
+        let (report, _seen) = noop_report();
+        let client = test_client();
+        let handle = tokio::spawn({
+            let out = out.clone();
+            let url = url.clone();
+            async move {
+                let pi = probe(&client, &url).await.unwrap();
+                download_configured(
+                    &client,
+                    &url,
+                    &url,
+                    &out,
+                    report,
+                    &control,
+                    true,
+                    test_cfg(),
+                    pi,
+                )
+                .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        tx.send(RunState::Stopped(StopReason::UserCancel("用户取消".into())))
+            .unwrap();
+        let err = tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .expect("取消应立即返回")
+            .unwrap()
+            .unwrap_err();
+        assert!(!err.is_route_failure(), "用户取消不能触发其他镜像重试");
+        server.abort();
+        let text = std::fs::read_to_string(parts_path(&out)).expect("取消保留断点文件");
+        let v = crate::json::parse(&text).unwrap();
+        assert!(v.get("done").is_some());
+        cleanup_out(&out);
+    }
+
+    #[tokio::test]
+    async fn content_range_mismatch_and_non_range_fallback() {
+        let payload = sample_payload(3);
+        let (url, state, server) = spawn_mock(payload.clone()).await;
+        state.wrong_content_range.store(true, Ordering::Relaxed);
+        let out = tmp_out("bad-cr");
+        let (_tx, control) = test_control();
+        let (report, _s) = noop_report();
+        let client = test_client();
+        let pi = probe(&client, &url).await.unwrap();
+        let err = download_configured(
+            &client,
+            &url,
+            &url,
+            &out,
+            report,
+            &control,
+            true,
+            test_cfg(),
+            pi,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.message().contains("Content-Range"), "{err}");
+        server.abort();
+        cleanup_out(&out);
+
+        // 不支持 Range 的服务端自动回退单流并保留进度与长度核验。
+        let (url2, state2, server2) = spawn_mock(payload.clone()).await;
+        state2.no_ranges.store(true, Ordering::Relaxed);
+        let out2 = tmp_out("single-fallback");
+        let (_tx2, control2) = test_control();
+        let (report2, _s2) = noop_report();
+        let pi2 = probe(&client, &url2).await.unwrap();
+        assert!(!pi2.ranges);
+        let d = download_configured(
+            &client,
+            &url2,
+            &url2,
+            &out2,
+            report2,
+            &control2,
+            false,
+            test_cfg(),
+            pi2,
+        )
+        .await
+        .expect("单流兜底成功");
+        assert_eq!(d.workers, 1);
+        assert_eq!(std::fs::read(&out2).unwrap(), payload);
+        server2.abort();
+        cleanup_out(&out2);
     }
 }

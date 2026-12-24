@@ -8,8 +8,8 @@ use crate::json::Value;
 use crate::logline;
 use crate::status;
 use crate::taskctl::{
-    DownloadControl, RunState, StopReason, Task, TaskStore, ST_ABORTED, ST_DONE, ST_FAILED,
-    ST_PAUSED, ST_RUNNING,
+    DownloadControl, RunState, Task, TaskStore, ST_ABORTED, ST_DONE, ST_FAILED, ST_PAUSED,
+    ST_RUNNING,
 };
 use crate::uci;
 use std::io::Write;
@@ -84,156 +84,231 @@ fn task_finish(id: &str, state: &str, reason: &str, done: u64, speed: u64) {
 /// 慢速中止会使用独立的标题，并在日志中保留实测证据，
 /// 避免原因被简化成笼统的“下载失败”。
 fn report_download_stop(
-    err: &DownloadError,
+    e: &DownloadError,
     task_id: Option<&str>,
-    control: Option<&DownloadControl>,
+    _control: Option<&DownloadControl>,
     done: u64,
     total: u64,
 ) {
-    let msg = err.message();
-    let pct = if total > 0 {
-        ((done as f64 / total as f64) * 100.0).min(99.0) as u32
+    // 取消、慢速保护与线路耗尽都保留 sidecar 和已写偏移；用户删除任务时才清盘。
+    let msg = match e {
+        DownloadError::Stopped(reason) => {
+            format!("{}（断点已保留，重新下载将自动续传）", reason.text())
+        }
+        DownloadError::Other(reason) => format!("{reason}（断点已保留，可重试续传）"),
+    };
+    let terminal_state = if e.is_route_failure() {
+        ST_FAILED
     } else {
-        0
+        ST_ABORTED
     };
-    let (headline, state, stage) = match err {
-        DownloadError::Stopped(StopReason::Slow {
-            bps,
-            min_bps,
-            window_secs,
-            ..
-        }) => {
-            logline!(
-                "[download] 慢速保护触发: 实测 {} B/s, 阈值 {} B/s, 窗口 {}s",
-                bps,
-                min_bps,
-                window_secs
-            );
-            logline!(
-                "[download] 建议切换加速节点后重试: {}",
-                github::MIRRORS.join(" / ")
-            );
-            ("下载速度异常缓慢，已自动停止", ST_ABORTED, "aborted")
-        }
-        DownloadError::Stopped(_) => {
-            // 用户主动取消：不再保留半成品，避免镜像与 sidecar 残留占用内存盘。
-            cleanup_download();
-            ("下载已取消", ST_ABORTED, "aborted")
-        }
-        DownloadError::Other(_) => ("固件下载失败", ST_FAILED, "failed"),
+    let stage = if e.is_route_failure() {
+        "failed"
+    } else {
+        "aborted"
     };
-    status::set_error(stage, pct, headline, &msg);
-    logline!("[download] {headline}: {msg}");
     if let Some(id) = task_id {
-        let speed = control.map(DownloadControl::current_speed).unwrap_or(0);
-        task_finish(id, state, &msg, done, speed);
+        task_update(id, |t| {
+            if done > 0 {
+                t.done = done;
+            }
+            if total > 0 {
+                t.total = total;
+            }
+            t.speed_bps = 0;
+            t.chunks_running = 0;
+            t.chunk_states = t
+                .chunk_states
+                .chars()
+                .map(|c| if c == 'R' { 'P' } else { c })
+                .collect();
+            t.finish(terminal_state, &msg);
+        });
     }
+    status::write_stage_with(
+        stage,
+        0,
+        "下载已停止",
+        Some(msg.clone()),
+        None,
+        vec![
+            ("partial_kept".into(), Value::Bool(true)),
+            ("done".into(), Value::num(done)),
+        ],
+    );
+    logline!("[download] 停止并保留断点: {msg}");
 }
 
-/// 把 Tokio watch 状态同步到状态文件与历史记录。
-/// 进度写入由下载器的上报任务负责；本任务只处理
-/// 暂停 / 继续的状态切换（这些切换不会产生字节进度）。
-fn spawn_state_reporter(mut rx: watch::Receiver<RunState>, task_id: String) -> JoinHandle<()> {
+fn progress_extra_from_json(v: &Value) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    for k in [
+        "done",
+        "total",
+        "speed_bps",
+        "workers",
+        "segments",
+        "chunk_size",
+        "chunks_total",
+        "chunks_done",
+        "chunks_running",
+    ] {
+        if let Some(n) = v.get(k).and_then(|x| x.as_u64()) {
+            out.push((k.to_string(), Value::num(n)));
+        }
+    }
+    if let Some(s) = v.get("chunk_states").and_then(|x| x.as_str()) {
+        out.push(("chunk_states".into(), Value::str(s)));
+    }
+    if let Some(s) = v.get("task_id").and_then(|x| x.as_str()) {
+        out.push(("task_id".into(), Value::str(s)));
+    }
+    out
+}
+
+fn spawn_state_reporter(rx: watch::Receiver<RunState>, task_id: String) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let mut rx = rx;
+        let mut last_state = String::new();
         loop {
-            if rx.changed().await.is_err() {
-                return;
+            let cur = { rx.borrow_and_update().clone() };
+            match &cur {
+                RunState::Stopped(_) => break,
+                RunState::Paused | RunState::Running => {
+                    let label = if matches!(cur, RunState::Paused) {
+                        "paused"
+                    } else {
+                        "running"
+                    };
+                    if label != last_state {
+                        last_state = label.to_string();
+                        let current_status = status::read();
+                        let extra = progress_extra_from_json(&current_status);
+                        let done_now = current_status.get("done").and_then(|x| x.as_u64());
+                        task_update(&task_id, |t| {
+                            if let Some(d) = done_now {
+                                t.done = d;
+                            }
+                            t.state = if label == "paused" {
+                                ST_PAUSED
+                            } else {
+                                ST_RUNNING
+                            }
+                            .into();
+                            if label == "paused" {
+                                t.speed_bps = 0;
+                                t.chunks_running = 0;
+                                t.chunk_states = t
+                                    .chunk_states
+                                    .chars()
+                                    .map(|c| if c == 'R' { 'P' } else { c })
+                                    .collect();
+                            }
+                            t.reason = if label == "paused" {
+                                "下载已暂停，断点已保存"
+                            } else {
+                                "正在下载固件"
+                            }
+                            .into();
+                        });
+                        if label == "paused" {
+                            status::write_stage_with(
+                                "paused",
+                                0,
+                                "下载已暂停，断点已保存",
+                                None,
+                                None,
+                                extra,
+                            );
+                        }
+                    }
+                }
             }
-            // 先绑定克隆后的状态：`watch::Ref` 不是 Send，
-            // 不能在这个 spawned future 中跨 await 持有。
-            let st = rx.borrow_and_update().clone();
-            match st {
-                RunState::Paused => {
-                    let id = task_id.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        let pct = status::read()
-                            .get("pct")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(0) as u32;
-                        status::set("paused", pct, "下载已暂停，点击「继续」恢复");
-                        task_update(&id, |t| t.state = ST_PAUSED.to_string());
-                    })
-                    .await;
-                }
-                RunState::Running => {
-                    let id = task_id.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        task_update(&id, |t| t.state = ST_RUNNING.to_string());
-                    })
-                    .await;
-                }
-                RunState::Stopped(_) => return,
+            if rx.changed().await.is_err() {
+                break;
             }
         }
     })
 }
 
-/// 构造进度回调：实时显示吞吐量，并把历史写入
-/// 限制为每 5 秒一次（历史记录存放在闪存上）。
+fn history_flush_due(now: u64, last: u64) -> bool {
+    last == 0 || now.saturating_sub(last) >= 5
+}
+
 fn progress_reporter(
-    total_hint: u64,
+    size_hint: u64,
     control: &DownloadControl,
     task_id: &str,
 ) -> (ProgressFn, Arc<AtomicU64>) {
-    let speed = control.speed();
-    let last_hist = Arc::new(AtomicU64::new(0));
+    let control_rx = control.rx();
     let last_done = Arc::new(AtomicU64::new(0));
-    let hist_id = task_id.to_string();
-    let hist_ts = Arc::clone(&last_hist);
-    let done_ref = Arc::clone(&last_done);
-    let bps_ref = Arc::clone(&speed);
+    let ld = Arc::clone(&last_done);
+    let tid = task_id.to_string();
+    let last_persist = Arc::new(AtomicU64::new(0));
+    let lp = Arc::clone(&last_persist);
     let report: ProgressFn = Arc::new(move |p: downloader::Progress| {
-        let done = p.done;
-        let total_eff = if p.total > 0 { p.total } else { total_hint };
-        let pct = if total_eff > 0 {
-            5 + ((done as f64 / total_eff as f64) * 85.0).min(85.0) as u32
+        ld.store(p.done, Ordering::Relaxed);
+        if matches!(control_rx.borrow().clone(), RunState::Paused) {
+            return;
+        }
+        let total = if p.total > 0 { p.total } else { size_hint };
+        let pct = if total > 0 {
+            ((p.done.min(total) * 100) / total) as u32
         } else {
             5
-        };
-        let bps = bps_ref.load(Ordering::Relaxed);
-        done_ref.store(done, Ordering::Relaxed);
-        status::set(
-            "downloading",
-            pct,
-            &format!(
-                "正在下载固件... {:.1}/{:.1} MB · {:.1} KB/s · 线程 {}/{} · 分块 {}/{}",
-                done as f64 / 1048576.0,
-                total_eff as f64 / 1048576.0,
-                bps as f64 / 1024.0,
-                p.chunks_running.max(p.segments.min(p.workers)),
-                p.workers,
-                p.chunks_done,
-                p.chunks_total
-            ),
-        );
+        }
+        .min(99);
+        let chunk_states: String = p
+            .states
+            .iter()
+            .map(|&s| {
+                if s == 2 {
+                    'D'
+                } else if s == 1 {
+                    'R'
+                } else {
+                    'P'
+                }
+            })
+            .collect();
+        let extra = vec![
+            ("task_id".into(), Value::str(&tid)),
+            ("done".into(), Value::num(p.done)),
+            ("total".into(), Value::num(total)),
+            ("speed_bps".into(), Value::num(p.speed_bps)),
+            ("workers".into(), Value::num(p.workers as u64)),
+            ("segments".into(), Value::num(p.segments as u64)),
+            ("chunk_size".into(), Value::num(p.chunk_size)),
+            ("chunks_total".into(), Value::num(p.chunks_total as u64)),
+            ("chunks_done".into(), Value::num(p.chunks_done as u64)),
+            ("chunks_running".into(), Value::num(p.chunks_running as u64)),
+            ("chunk_states".into(), Value::str(&chunk_states)),
+        ];
+        status::write_stage_with("downloading", pct, "正在下载固件", None, None, extra);
+
         let now = unix_now();
-        if now.saturating_sub(hist_ts.load(Ordering::Relaxed)) >= 1 {
-            hist_ts.store(now, Ordering::Relaxed);
-            let states: String = p
-                .states
-                .iter()
-                .map(|&s| if s == 2 { 'D' } else if s == 1 { 'R' } else { 'P' })
-                .collect();
-            task_update(&hist_id, |t| {
-                t.done = done;
-                t.total = total_eff;
-                t.speed_bps = bps;
+        if history_flush_due(now, lp.load(Ordering::Relaxed)) {
+            lp.store(now, Ordering::Relaxed);
+            task_update(&tid, |t| {
+                t.done = p.done;
+                t.total = total;
+                t.speed_bps = p.speed_bps;
                 t.workers = p.workers as u64;
                 t.segments = p.segments as u64;
                 t.chunk_size = p.chunk_size;
                 t.chunks_total = p.chunks_total as u64;
                 t.chunks_done = p.chunks_done as u64;
                 t.chunks_running = p.chunks_running as u64;
-                t.chunk_states = states;
+                t.chunk_states = chunk_states;
+                if t.state != ST_PAUSED {
+                    t.state = ST_RUNNING.into();
+                    t.reason = "正在下载固件".into();
+                }
             });
         }
     });
     (report, last_done)
 }
 
-/// 清除一次下载尝试的全部产物（固件、时间戳标记与
-/// 续传 sidecar）。固件已删除却留下 sidecar，
-/// 正是重试时得到“成功”的空洞文件的原因。
 fn cleanup_download() {
     let _ = std::fs::remove_file(TMP_FIRMWARE);
     let _ = std::fs::remove_file(TMP_FIRMWARE_TS);
@@ -347,17 +422,25 @@ async fn fetch_firmware(
     for (i, url) in candidates.iter().enumerate() {
         if i > 0 {
             logline!(
-                "[download] 上一线路失败({}),回退到 GitHub API 资产直链",
+                "[download] 上一线路失败({})，尝试下一线路（校验器一致时续传）",
                 last.message()
             );
-            // sidecar 以 URL 为键，但来自其他线路的半成品文件
-            // 不能被误认为可续传的进度
-            let _ = std::fs::remove_file(out);
-            let _ = std::fs::remove_file(format!("{out}.parts.json"));
         }
         let shown = downloader::short_url(url);
         logline!("[download] 线路{}: {}", i + 1, shown);
-        match downloader::download(client, url, out, report.clone(), control).await {
+        match downloader::download_with(
+            client,
+            url,
+            out,
+            report.clone(),
+            control,
+            downloader::DownloadOptions {
+                force_split: false,
+                source_key: asset.url.clone(),
+            },
+        )
+        .await
+        {
             Ok(d) => return Ok(d),
             Err(e) => {
                 if !e.is_route_failure() {
@@ -479,7 +562,12 @@ fn inspect_downloaded_archive(asset: &Asset, force: bool) -> Result<(), String> 
                 flashable.len()
             );
             for e in flashable.iter().take(5) {
-                logline!("[verify] 归档内固件候选: {} ({} bytes, 压缩 {} bytes)", e.name, e.size, e.compressed_size);
+                logline!(
+                    "[verify] 归档内固件候选: {} ({} bytes, 压缩 {} bytes)",
+                    e.name,
+                    e.size,
+                    e.compressed_size
+                );
             }
             if flashable.is_empty() && !force {
                 return Err(format!(
@@ -603,7 +691,6 @@ pub async fn download_only() -> i32 {
     let mut segments = 0usize;
     let mut resumed_chunks = 0usize;
     let task_id: Option<String>;
-    let mut control: Option<DownloadControl> = None;
     if reuse_download(&asset.updated, asset.size) {
         // 仅当残留文件的标记带有完成字节的哈希时才复用；
         // 无论是否复用，下面都会重新校验该哈希。
@@ -682,7 +769,6 @@ pub async fn download_only() -> i32 {
             }
         }
         state_reporter.abort();
-        control = Some(ctl);
     }
 
     let integrity = match verify_firmware_integrity(&device, &asset, false) {
@@ -699,14 +785,10 @@ pub async fn download_only() -> i32 {
     // 已通过哈希校验”，这正是下次复用安全的前提。
     write_download_marker(&asset.updated, &integrity.sha256);
     if let Some(id) = &task_id {
-        let speed = control
-            .as_ref()
-            .map(DownloadControl::current_speed)
-            .unwrap_or(0);
         task_update(id, |t| {
             if t.state != ST_DONE {
                 t.done = total;
-                t.speed_bps = speed;
+                t.speed_bps = 0;
                 t.finish(ST_DONE, "");
             }
         });
@@ -817,7 +899,6 @@ pub async fn run(force: bool) -> i32 {
     // 下面的校验在两条分支上都会执行，因此复用文件仍必须
     // 在写入闪存之前匹配期望的校验和。
     let task_id: Option<String>;
-    let mut control: Option<DownloadControl> = None;
     if reuse_download(&updated, size_hint) {
         logline!("[upgrade] 复用上一轮已校验的固件副本,跳过传输({})", name);
         status::set("downloaded", 90, "复用已下载固件,正在重新校验...");
@@ -866,7 +947,6 @@ pub async fn run(force: bool) -> i32 {
             }
         }
         state_reporter.abort();
-        control = Some(ctl);
     }
 
     // ---- 步骤 1.5：校验 SHA256 与镜像完整性 ----
@@ -881,11 +961,7 @@ pub async fn run(force: bool) -> i32 {
         }
     };
     if let Some(id) = &task_id {
-        let speed = control
-            .as_ref()
-            .map(DownloadControl::current_speed)
-            .unwrap_or(0);
-        task_finish(id, ST_DONE, "", size_hint, speed);
+        task_finish(id, ST_DONE, "", size_hint, 0);
     }
     logline!(
         "[upgrade] 校验结果: verified={} source={} sha256={}",
@@ -1019,4 +1095,17 @@ fn which(cmd: &str) -> bool {
     )
     .as_deref()
         == Some("y")
+}
+
+#[cfg(test)]
+mod upgrade_unit_tests {
+    use super::*;
+
+    #[test]
+    fn task_history_flush_is_at_most_every_five_seconds() {
+        assert!(history_flush_due(100, 0));
+        assert!(!history_flush_due(101, 100));
+        assert!(!history_flush_due(104, 100));
+        assert!(history_flush_due(105, 100));
+    }
 }

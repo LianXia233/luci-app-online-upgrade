@@ -23,7 +23,11 @@ pub const SCHEMA_VERSION: u64 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
-    Info, Success, Warning, Error, Unknown,
+    Info,
+    Success,
+    Warning,
+    Error,
+    Unknown,
 }
 
 impl Severity {
@@ -64,7 +68,10 @@ impl DiagSection {
             ("text".into(), Value::str(&self.text)),
             ("severity".into(), Value::str(self.severity.code())),
             ("severity_label".into(), Value::str(self.severity.label())),
-            ("evidence".into(), Value::Arr(self.evidence.iter().map(|s| Value::str(s)).collect())),
+            (
+                "evidence".into(),
+                Value::Arr(self.evidence.iter().map(|s| Value::str(s)).collect()),
+            ),
         ])
     }
 }
@@ -94,7 +101,12 @@ impl Diagnosis {
             ("can_upgrade".into(), Value::Bool(self.can_upgrade)),
             (
                 "blocking_reasons".into(),
-                Value::Arr(self.blocking_reasons.iter().map(|s| Value::str(s)).collect()),
+                Value::Arr(
+                    self.blocking_reasons
+                        .iter()
+                        .map(|s| Value::str(s))
+                        .collect(),
+                ),
             ),
             (
                 "next_actions".into(),
@@ -105,17 +117,22 @@ impl Diagnosis {
                 Value::Arr(self.sections.iter().map(|s| s.to_json()).collect()),
             ),
             ("generated_at".into(), Value::num(self.generated_at)),
-            ("generated_at_local".into(), Value::str(&crate::cache::human_ts(self.generated_at))),
+            (
+                "generated_at_local".into(),
+                Value::str(&crate::cache::human_ts(self.generated_at)),
+            ),
             (
                 "model_freshness".into(),
                 Value::Arr(
                     self.model_freshness
                         .iter()
-                        .map(|(name, stale, cached)| Value::Obj(vec![
-                            ("model".into(), Value::str(name)),
-                            ("stale".into(), Value::Bool(*stale)),
-                            ("from_cache".into(), Value::Bool(*cached)),
-                        ]))
+                        .map(|(name, stale, cached)| {
+                            Value::Obj(vec![
+                                ("model".into(), Value::str(name)),
+                                ("stale".into(), Value::Bool(*stale)),
+                                ("from_cache".into(), Value::Bool(*cached)),
+                            ])
+                        })
                         .collect(),
                 ),
             ),
@@ -123,8 +140,20 @@ impl Diagnosis {
     }
 }
 
-fn sec(key: &'static str, title: &'static str, text: String, severity: Severity, evidence: Vec<String>) -> DiagSection {
-    DiagSection { key, title, text, severity, evidence }
+fn sec(
+    key: &'static str,
+    title: &'static str,
+    text: String,
+    severity: Severity,
+    evidence: Vec<String>,
+) -> DiagSection {
+    DiagSection {
+        key,
+        title,
+        text,
+        severity,
+        evidence,
+    }
 }
 
 /// 规则矩阵主入口。参数全部是**不可变引用**，编译期保证诊断层无法修改模型。
@@ -141,10 +170,26 @@ pub fn diagnose(
 
     // ---- 0. 数据新鲜度（缓存不得伪装成实时） ----
     let freshness = vec![
-        ("actions".to_string(), actions.meta.stale, actions.meta.from_cache),
-        ("releases".to_string(), releases.meta.stale, releases.meta.from_cache),
-        ("artifacts".to_string(), artifacts.meta.stale, artifacts.meta.from_cache),
-        ("compat".to_string(), compat.meta.stale, compat.meta.from_cache),
+        (
+            "actions".to_string(),
+            actions.meta.stale,
+            actions.meta.from_cache,
+        ),
+        (
+            "releases".to_string(),
+            releases.meta.stale,
+            releases.meta.from_cache,
+        ),
+        (
+            "artifacts".to_string(),
+            artifacts.meta.stale,
+            artifacts.meta.from_cache,
+        ),
+        (
+            "compat".to_string(),
+            compat.meta.stale,
+            compat.meta.from_cache,
+        ),
     ];
     let any_stale = freshness.iter().any(|(_, s, _)| *s);
     let any_api_error = [&actions.meta, &releases.meta, &artifacts.meta]
@@ -167,7 +212,11 @@ pub fn diagnose(
             vec![
                 format!("探测目标：{}", n.target),
                 format!("耗时 {} ms", n.latency_ms),
-                if n.from_cache { "结果来自缓存探测".into() } else { "本次实时探测".into() },
+                if n.from_cache {
+                    "结果来自缓存探测".into()
+                } else {
+                    "本次实时探测".into()
+                },
             ],
         ));
         if n.class == NetClass::RateLimited || n.class == NetClass::Http429 {
@@ -193,15 +242,24 @@ pub fn diagnose(
             actions.state.label()
         );
         a_sev = Severity::Unknown;
-        next.push("稍后点击「刷新状态」重新查询 GitHub Actions；当前不会把 API 故障当成编译失败".into());
+        next.push(
+            "稍后点击「刷新状态」重新查询 GitHub Actions；当前不会把 API 故障当成编译失败".into(),
+        );
     } else {
         a_text = actions.detail.clone();
         a_sev = match actions.state {
             ActionsState::Success => Severity::Success,
-            ActionsState::Building | ActionsState::Queued | ActionsState::Requested
-            | ActionsState::Waiting | ActionsState::Pending => Severity::Info,
-            ActionsState::Failure | ActionsState::TimedOut | ActionsState::ActionRequired => Severity::Warning,
-            ActionsState::Cancelled | ActionsState::Skipped | ActionsState::Neutral => Severity::Info,
+            ActionsState::Building
+            | ActionsState::Queued
+            | ActionsState::Requested
+            | ActionsState::Waiting
+            | ActionsState::Pending => Severity::Info,
+            ActionsState::Failure | ActionsState::TimedOut | ActionsState::ActionRequired => {
+                Severity::Warning
+            }
+            ActionsState::Cancelled | ActionsState::Skipped | ActionsState::Neutral => {
+                Severity::Info
+            }
             _ => Severity::Unknown,
         };
     }
@@ -212,24 +270,56 @@ pub fn diagnose(
         a_sev,
         vec![
             format!("插件状态：{}", actions.state.label()),
-            format!("数据状态：{}{}", actions.meta.status, if actions.meta.stale { "（缓存/已过期）" } else { "" }),
-            format!("关联运行记录 {} 条，Workflow {} 个", actions.runs.len(), actions.workflows.len()),
-            actions.runs.first().map(|r| format!("最近一次：{} / {} / {}", r.workflow_name, r.status, r.conclusion)).unwrap_or_else(|| "无运行记录".into()),
+            format!(
+                "数据状态：{}{}",
+                actions.meta.status,
+                if actions.meta.stale {
+                    "（缓存/已过期）"
+                } else {
+                    ""
+                }
+            ),
+            format!(
+                "关联运行记录 {} 条，Workflow {} 个",
+                actions.runs.len(),
+                actions.workflows.len()
+            ),
+            actions
+                .runs
+                .first()
+                .map(|r| {
+                    format!(
+                        "最近一次：{} / {} / {}",
+                        r.workflow_name, r.status, r.conclusion
+                    )
+                })
+                .unwrap_or_else(|| "无运行记录".into()),
         ],
     ));
 
     // ---- 3. 正式发布情况 ----
-    let (r_text, r_sev) = if releases.meta.status == "error" || releases.meta.status == "rate_limited" {
-        (
-            format!("正式发布信息暂时无法确认：{}；保留上次状态（{}）", releases.meta.error, releases.state.label()),
-            Severity::Unknown,
-        )
-    } else {
-        (
-            releases.detail.clone(),
-            if releases.state.has_any() { Severity::Success } else if releases.state == ReleasesState::None { Severity::Info } else { Severity::Unknown },
-        )
-    };
+    let (r_text, r_sev) =
+        if releases.meta.status == "error" || releases.meta.status == "rate_limited" {
+            (
+                format!(
+                    "正式发布信息暂时无法确认：{}；保留上次状态（{}）",
+                    releases.meta.error,
+                    releases.state.label()
+                ),
+                Severity::Unknown,
+            )
+        } else {
+            (
+                releases.detail.clone(),
+                if releases.state.has_any() {
+                    Severity::Success
+                } else if releases.state == ReleasesState::None {
+                    Severity::Info
+                } else {
+                    Severity::Unknown
+                },
+            )
+        };
     sections.push(sec(
         "releases",
         "正式发布状态（Releases）",
@@ -238,25 +328,39 @@ pub fn diagnose(
         vec![
             format!("插件状态：{}", releases.state.label()),
             format!("Release {} 个", releases.releases.len()),
-            format!("资产合计 {} 个", releases.releases.iter().map(|r| r.assets.len()).sum::<usize>()),
+            format!(
+                "资产合计 {} 个",
+                releases
+                    .releases
+                    .iter()
+                    .map(|r| r.assets.len())
+                    .sum::<usize>()
+            ),
         ],
     ));
 
     // ---- 4. 临时构建产物情况 ----
-    let (t_text, t_sev) = if artifacts.meta.status == "error" || artifacts.meta.status == "rate_limited" {
-        (
-            format!("临时构建产物暂时无法确认：{}；保留上次状态（{}）", artifacts.meta.error, artifacts.state.label()),
-            Severity::Unknown,
-        )
-    } else {
-        let sev = match artifacts.state {
-            ArtifactsState::Available | ArtifactsState::Multiple => Severity::Success,
-            ArtifactsState::NotDownloadable => Severity::Warning,
-            ArtifactsState::Expired | ArtifactsState::Deleted | ArtifactsState::NotGenerated => Severity::Info,
-            _ => Severity::Unknown,
+    let (t_text, t_sev) =
+        if artifacts.meta.status == "error" || artifacts.meta.status == "rate_limited" {
+            (
+                format!(
+                    "临时构建产物暂时无法确认：{}；保留上次状态（{}）",
+                    artifacts.meta.error,
+                    artifacts.state.label()
+                ),
+                Severity::Unknown,
+            )
+        } else {
+            let sev = match artifacts.state {
+                ArtifactsState::Available | ArtifactsState::Multiple => Severity::Success,
+                ArtifactsState::NotDownloadable => Severity::Warning,
+                ArtifactsState::Expired
+                | ArtifactsState::Deleted
+                | ArtifactsState::NotGenerated => Severity::Info,
+                _ => Severity::Unknown,
+            };
+            (artifacts.detail.clone(), sev)
         };
-        (artifacts.detail.clone(), sev)
-    };
     sections.push(sec(
         "artifacts",
         "临时构建产物（Artifacts）",
@@ -264,9 +368,11 @@ pub fn diagnose(
         t_sev,
         vec![
             format!("插件状态：{}", artifacts.state.label()),
-            format!("未过期 {} 个 / 已过期 {} 个",
+            format!(
+                "未过期 {} 个 / 已过期 {} 个",
                 artifacts.artifacts.iter().filter(|a| !a.expired).count(),
-                artifacts.artifacts.iter().filter(|a| a.expired).count()),
+                artifacts.artifacts.iter().filter(|a| a.expired).count()
+            ),
             "Artifact 会过期，且内部文件需下载后解析，不等于可刷写固件".into(),
         ],
     ));
@@ -274,7 +380,8 @@ pub fn diagnose(
     // ---- 5. 固件文件识别 ----
     let fw_candidates = compat.check_count.max(compat.checks.len());
     let fw_text = if fw_candidates == 0 {
-        "暂未从 Release Assets / Actions Artifacts 中识别出可刷写的固件文件；这不代表设备不兼容".to_string()
+        "暂未从 Release Assets / Actions Artifacts 中识别出可刷写的固件文件；这不代表设备不兼容"
+            .to_string()
     } else {
         format!(
             "识别到 {} 个固件候选，最佳匹配等级「{}」；最佳候选 {}",
@@ -291,7 +398,14 @@ pub fn diagnose(
         .checks
         .iter()
         .take(5)
-        .map(|c| format!("{}：{}（{}）", c.file.name, c.state.label(), c.match_level.label()))
+        .map(|c| {
+            format!(
+                "{}：{}（{}）",
+                c.file.name,
+                c.state.label(),
+                c.match_level.label()
+            )
+        })
         .collect();
     fw_details.push(if releases.has_checksum_asset() {
         "Release 包含校验文件（sha256sums 等），可用于下载后的完整性验证".into()
@@ -302,7 +416,11 @@ pub fn diagnose(
         "firmware",
         "固件文件识别情况",
         fw_text,
-        if fw_candidates > 0 { Severity::Info } else { Severity::Warning },
+        if fw_candidates > 0 {
+            Severity::Info
+        } else {
+            Severity::Warning
+        },
         fw_details,
     ));
 
@@ -322,7 +440,9 @@ pub fn diagnose(
                 .unwrap_or_else(|| "目标固件".to_string())
         )
     } else {
-        compat.blocking_reason().unwrap_or_else(|| compat.detail.clone())
+        compat
+            .blocking_reason()
+            .unwrap_or_else(|| compat.detail.clone())
     };
     sections.push(sec(
         "compat",
@@ -330,12 +450,20 @@ pub fn diagnose(
         c_text,
         match compat.state {
             CompatState::Compatible => Severity::Success,
-            CompatState::Incompatible | CompatState::Corrupted | CompatState::ChecksumFailed
-            | CompatState::LocalVerifyFailed | CompatState::UnsupportedFormat => Severity::Error,
+            CompatState::Incompatible
+            | CompatState::Corrupted
+            | CompatState::ChecksumFailed
+            | CompatState::LocalVerifyFailed
+            | CompatState::UnsupportedFormat => Severity::Error,
             CompatState::Risk => Severity::Warning,
             _ => Severity::Unknown,
         },
-        compat.checks.iter().take(3).flat_map(|c| c.basis.clone()).collect(),
+        compat
+            .checks
+            .iter()
+            .take(3)
+            .flat_map(|c| c.basis.clone())
+            .collect(),
     ));
 
     // ---- 7. 是否存在可用升级文件（规则矩阵核心） ----
@@ -345,10 +473,13 @@ pub fn diagnose(
         "当前是否存在可用升级文件",
         upgrade_text.clone(),
         upgrade_sev,
-        vec![
-            format!("Actions={} / Releases={} / Artifacts={} / Compat={}",
-                actions.state.label(), releases.state.label(), artifacts.state.label(), compat.state.label()),
-        ],
+        vec![format!(
+            "Actions={} / Releases={} / Artifacts={} / Compat={}",
+            actions.state.label(),
+            releases.state.label(),
+            artifacts.state.label(),
+            compat.state.label()
+        )],
     ));
 
     // ---- 8. 无法升级的具体原因 ----
@@ -357,7 +488,11 @@ pub fn diagnose(
             // 命中显式规则的高置信度匹配：作为「待下载验证」提示，不列为阻断项
             next.push("点击「立即升级」下载后自动完成完整性校验与 sysupgrade -T 预检".into());
         } else {
-            blocking.push(compat.blocking_reason().unwrap_or_else(|| "兼容性未确认".into()));
+            blocking.push(
+                compat
+                    .blocking_reason()
+                    .unwrap_or_else(|| "兼容性未确认".into()),
+            );
         }
     }
     if any_api_error {
@@ -378,7 +513,11 @@ pub fn diagnose(
         } else {
             blocking.join("；")
         },
-        if blocking.is_empty() { Severity::Success } else { Severity::Warning },
+        if blocking.is_empty() {
+            Severity::Success
+        } else {
+            Severity::Warning
+        },
         blocking.clone(),
     ));
 
@@ -389,7 +528,9 @@ pub fn diagnose(
         } else if fw_candidates > 0 {
             next.push("在「固件列表」中确认目标文件，或配置固件匹配规则后重新检测".into());
         } else {
-            next.push("等待构建完成或检查仓库配置（仓库地址、分支、Workflow 筛选、固件匹配规则）".into());
+            next.push(
+                "等待构建完成或检查仓库配置（仓库地址、分支、Workflow 筛选、固件匹配规则）".into(),
+            );
         }
     }
     sections.push(sec(
@@ -402,7 +543,10 @@ pub fn diagnose(
 
     // ---- 汇总：一句话结论 ----
     let summary = build_summary(actions, releases, artifacts, compat, network, &blocking);
-    let severity = if blocking.iter().any(|s| s.contains("不兼容") || s.contains("损坏")) {
+    let severity = if blocking
+        .iter()
+        .any(|s| s.contains("不兼容") || s.contains("损坏"))
+    {
         Severity::Error
     } else if !blocking.is_empty() || any_api_error {
         Severity::Warning
@@ -440,8 +584,10 @@ fn rule_matrix(
     let fw_ok = c.state == CompatState::Compatible;
     let fw_unrecognized = c.state == CompatState::Unconfirmed;
 
-    if !a.meta.status.starts_with("ok") && !a.meta.status.starts_with("cached")
-        && r.meta.status != "ok" && t.meta.status != "ok"
+    if !a.meta.status.starts_with("ok")
+        && !a.meta.status.starts_with("cached")
+        && r.meta.status != "ok"
+        && t.meta.status != "ok"
     {
         return ("远程状态暂时无法确认（API 请求失败或限流），已保留各模型上次成功的数据，未把 API 故障当成构建失败".into(), Severity::Unknown);
     }
@@ -449,7 +595,8 @@ fn rule_matrix(
     let text = if a_pending && !rel_any && !art_any {
         "当前正在编译，暂未发现可用产物；建议等待构建完成后刷新状态".to_string()
     } else if a_success && !rel_any && art_any {
-        "编译成功，发现临时构建产物（Artifact）；需下载并解析内部文件才能确认是否包含可用固件".to_string()
+        "编译成功，发现临时构建产物（Artifact）；需下载并解析内部文件才能确认是否包含可用固件"
+            .to_string()
     } else if a_success && rel_any && !art_any {
         "编译成功，存在正式发布（Release）；请在资产中确认适配本机的固件".to_string()
     } else if a_success && rel_any && art_any {
@@ -467,7 +614,10 @@ fn rule_matrix(
     } else {
         format!(
             "Actions={}、Releases={}、Artifacts={}；是否可升级以本机兼容性结果（{}）为准",
-            a.state.label(), r.state.label(), t.state.label(), c.state.label()
+            a.state.label(),
+            r.state.label(),
+            t.state.label(),
+            c.state.label()
         )
     };
 
@@ -492,12 +642,22 @@ fn build_summary(
     blocking: &[String],
 ) -> String {
     if let Some(net) = n {
-        if matches!(net.class, NetClass::Dns | NetClass::Tcp | NetClass::Tls | NetClass::Timeout | NetClass::OfficialDown)
-        {
-            return format!("网络异常（{}），远程状态无法确认；已保留各模型上次成功的数据", net.class.label());
+        if matches!(
+            net.class,
+            NetClass::Dns
+                | NetClass::Tcp
+                | NetClass::Tls
+                | NetClass::Timeout
+                | NetClass::OfficialDown
+        ) {
+            return format!(
+                "网络异常（{}），远程状态无法确认；已保留各模型上次成功的数据",
+                net.class.label()
+            );
         }
         if net.class == NetClass::RateLimited || net.class == NetClass::Http429 {
-            return "GitHub API 请求受到限流，暂时无法获取最新构建状态，已保留上次成功查询的数据".into();
+            return "GitHub API 请求受到限流，暂时无法获取最新构建状态，已保留上次成功查询的数据"
+                .into();
         }
     }
     if c.state == CompatState::Incompatible {
@@ -526,8 +686,14 @@ fn build_summary(
     }
     format!(
         "远程构建 {}、正式发布 {}、临时产物 {}；当前{}",
-        a.state.label(), r.state.label(), t.state.label(),
-        if c.state.can_flash() { "存在可用升级文件" } else { "暂无可自动刷写的固件" }
+        a.state.label(),
+        r.state.label(),
+        t.state.label(),
+        if c.state.can_flash() {
+            "存在可用升级文件"
+        } else {
+            "暂无可自动刷写的固件"
+        }
     )
 }
 
@@ -660,7 +826,11 @@ mod tests {
         c.state = CompatState::Unconfirmed;
         let before = (a.state, r.state, t.state, c.state);
         let _ = diagnose(&a, &r, &t, &c, None);
-        assert_eq!((a.state, r.state, t.state, c.state), before, "诊断层只读，不得修改任何模型");
+        assert_eq!(
+            (a.state, r.state, t.state, c.state),
+            before,
+            "诊断层只读，不得修改任何模型"
+        );
     }
 
     #[test]
@@ -669,10 +839,23 @@ mod tests {
         let d = diagnose(&a, &r, &t, &c, None);
         assert_eq!(d.sections.len(), 9);
         let keys: Vec<&str> = d.sections.iter().map(|s| s.key).collect();
-        for k in ["network", "actions", "releases", "artifacts", "firmware", "compat", "availability", "blocking", "next"] {
+        for k in [
+            "network",
+            "actions",
+            "releases",
+            "artifacts",
+            "firmware",
+            "compat",
+            "availability",
+            "blocking",
+            "next",
+        ] {
             assert!(keys.contains(&k), "缺少章节 {k}");
         }
-        assert_eq!(d.to_json().get("model").and_then(|x| x.as_str()), Some("diagnostics"));
+        assert_eq!(
+            d.to_json().get("model").and_then(|x| x.as_str()),
+            Some("diagnostics")
+        );
     }
 
     #[test]

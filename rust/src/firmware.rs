@@ -21,8 +21,27 @@ use std::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FwFormat {
-    Bin, Img, Gz, Xz, Zst, Zip, SevenZip, Tar, TarGz, TarXz, TarZst, Vmdk, Vhd,
-    Qcow2, Ubi, Trx, Chk, Sha256, Text, Log, Unknown,
+    Bin,
+    Img,
+    Gz,
+    Xz,
+    Zst,
+    Zip,
+    SevenZip,
+    Tar,
+    TarGz,
+    TarXz,
+    TarZst,
+    Vmdk,
+    Vhd,
+    Qcow2,
+    Ubi,
+    Trx,
+    Chk,
+    Sha256,
+    Text,
+    Log,
+    Unknown,
 }
 
 impl FwFormat {
@@ -54,8 +73,14 @@ impl FwFormat {
     pub fn is_archive(self) -> bool {
         matches!(
             self,
-            FwFormat::Zip | FwFormat::SevenZip | FwFormat::Tar | FwFormat::TarGz
-                | FwFormat::TarXz | FwFormat::TarZst | FwFormat::Gz | FwFormat::Xz
+            FwFormat::Zip
+                | FwFormat::SevenZip
+                | FwFormat::Tar
+                | FwFormat::TarGz
+                | FwFormat::TarXz
+                | FwFormat::TarZst
+                | FwFormat::Gz
+                | FwFormat::Xz
                 | FwFormat::Zst
         )
     }
@@ -63,16 +88,37 @@ impl FwFormat {
     pub fn may_be_image(self) -> bool {
         matches!(
             self,
-            FwFormat::Bin | FwFormat::Img | FwFormat::Gz | FwFormat::Xz
-                | FwFormat::Zst | FwFormat::Trx | FwFormat::Chk | FwFormat::Ubi
+            FwFormat::Bin
+                | FwFormat::Img
+                | FwFormat::Gz
+                | FwFormat::Xz
+                | FwFormat::Zst
+                | FwFormat::Trx
+                | FwFormat::Chk
+                | FwFormat::Ubi
         )
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
-    Sysupgrade, Factory, FullImage, Uboot, Efi, Rootfs, Kernel, Packages,
-    Sdk, Toolchain, Debug, Checksum, BuildLog, Config, Archive, Other, Unknown,
+    Sysupgrade,
+    Factory,
+    FullImage,
+    Uboot,
+    Efi,
+    Rootfs,
+    Kernel,
+    Packages,
+    Sdk,
+    Toolchain,
+    Debug,
+    Checksum,
+    BuildLog,
+    Config,
+    Archive,
+    Other,
+    Unknown,
 }
 
 impl FileKind {
@@ -99,7 +145,10 @@ impl FileKind {
     }
     /// 只有这几类才可能进入刷写流程
     pub fn is_flashable_candidate(self) -> bool {
-        matches!(self, FileKind::Sysupgrade | FileKind::FullImage | FileKind::Factory)
+        matches!(
+            self,
+            FileKind::Sysupgrade | FileKind::FullImage | FileKind::Factory
+        )
     }
     pub fn code(self) -> &'static str {
         match self {
@@ -127,30 +176,77 @@ impl FileKind {
 pub fn detect_format(name: &str) -> FwFormat {
     let n = name.to_ascii_lowercase();
     let has = |s: &str| n.ends_with(s) || n.contains(&format!("{s}."));
-    if has(".tar.gz") || has(".tgz") { return FwFormat::TarGz; }
-    if has(".tar.xz") || has(".txz") { return FwFormat::TarXz; }
-    if has(".tar.zst") { return FwFormat::TarZst; }
-    if has(".tar") { return FwFormat::Tar; }
-    if has(".sha256") || has(".sha256sum") || n == "sha256sums" || n == "sha256sums.txt"
-        || n == "checksums.txt" || has(".md5") || has(".sums")
-    { return FwFormat::Sha256; }
-    if has(".7z") { return FwFormat::SevenZip; }
-    if has(".zip") { return FwFormat::Zip; }
-    if has(".img.gz") || has(".bin.gz") || has(".gz") { return FwFormat::Gz; }
-    if has(".xz") { return FwFormat::Xz; }
-    if has(".zst") { return FwFormat::Zst; }
-    if has(".vmdk") { return FwFormat::Vmdk; }
-    if has(".vhd") || has(".vhdx") { return FwFormat::Vhd; }
-    if has(".qcow2") { return FwFormat::Qcow2; }
-    if has(".ubi") { return FwFormat::Ubi; }
-    if has(".trx") { return FwFormat::Trx; }
-    if has(".chk") { return FwFormat::Chk; }
-    if has(".log") || has(".txt") { return if n.contains("log") { FwFormat::Log } else { FwFormat::Text }; }
+    if has(".tar.gz") || has(".tgz") {
+        return FwFormat::TarGz;
+    }
+    if has(".tar.xz") || has(".txz") {
+        return FwFormat::TarXz;
+    }
+    if has(".tar.zst") {
+        return FwFormat::TarZst;
+    }
+    if has(".tar") {
+        return FwFormat::Tar;
+    }
+    if has(".sha256")
+        || has(".sha256sum")
+        || n == "sha256sums"
+        || n == "sha256sums.txt"
+        || n == "checksums.txt"
+        || has(".md5")
+        || has(".sums")
+    {
+        return FwFormat::Sha256;
+    }
+    if has(".7z") {
+        return FwFormat::SevenZip;
+    }
+    if has(".zip") {
+        return FwFormat::Zip;
+    }
+    if has(".img.gz") || has(".bin.gz") || has(".gz") {
+        return FwFormat::Gz;
+    }
+    if has(".xz") {
+        return FwFormat::Xz;
+    }
+    if has(".zst") {
+        return FwFormat::Zst;
+    }
+    if has(".vmdk") {
+        return FwFormat::Vmdk;
+    }
+    if has(".vhd") || has(".vhdx") {
+        return FwFormat::Vhd;
+    }
+    if has(".qcow2") {
+        return FwFormat::Qcow2;
+    }
+    if has(".ubi") {
+        return FwFormat::Ubi;
+    }
+    if has(".trx") {
+        return FwFormat::Trx;
+    }
+    if has(".chk") {
+        return FwFormat::Chk;
+    }
+    if has(".log") || has(".txt") {
+        return if n.contains("log") {
+            FwFormat::Log
+        } else {
+            FwFormat::Text
+        };
+    }
     if has(".json") || has(".yaml") || has(".yml") || has(".config") || has(".conf") {
         return FwFormat::Text;
     }
-    if has(".bin") { return FwFormat::Bin; }
-    if has(".img") { return FwFormat::Img; }
+    if has(".bin") {
+        return FwFormat::Bin;
+    }
+    if has(".img") {
+        return FwFormat::Img;
+    }
     FwFormat::Unknown
 }
 
@@ -178,37 +274,78 @@ pub fn classify_kind(name: &str) -> FileKind {
     if matches!(fmt, FwFormat::Sha256) || n.contains("sha256sum") || n.contains("checksum") {
         return FileKind::Checksum;
     }
-    if n.contains("build.log") || n.contains("buildlog") || n.ends_with(".log")
+    if n.contains("build.log")
+        || n.contains("buildlog")
+        || n.ends_with(".log")
         || n.contains("compile-log")
-    { return FileKind::BuildLog; }
-    if has_token(&tok, "sdk") || n.contains("openwrt-sdk") { return FileKind::Sdk; }
-    if n.contains("toolchain") { return FileKind::Toolchain; }
-    if n.contains("packages") { return FileKind::Packages; }
-    if has_token(&tok, "debug") || has_token(&tok, "dbg")
-        || n.contains("-dbg") || n.contains("symbols")
-    { return FileKind::Debug; }
+    {
+        return FileKind::BuildLog;
+    }
+    if has_token(&tok, "sdk") || n.contains("openwrt-sdk") {
+        return FileKind::Sdk;
+    }
+    if n.contains("toolchain") {
+        return FileKind::Toolchain;
+    }
+    if n.contains("packages") {
+        return FileKind::Packages;
+    }
+    if has_token(&tok, "debug")
+        || has_token(&tok, "dbg")
+        || n.contains("-dbg")
+        || n.contains("symbols")
+    {
+        return FileKind::Debug;
+    }
     if n.contains("uboot") || n.contains("u-boot") || n.contains("bootloader") {
         return FileKind::Uboot;
     }
-    if has_token(&tok, "efi") || n.contains("bootx64") { return FileKind::Efi; }
-    if n.contains("rootfs") || n.contains("root-fs") { return FileKind::Rootfs; }
+    if has_token(&tok, "efi") || n.contains("bootx64") {
+        return FileKind::Efi;
+    }
+    if n.contains("rootfs") || n.contains("root-fs") {
+        return FileKind::Rootfs;
+    }
     // initramfs 优先于 kernel：带 initramfs 的镜像属于 factory 类，
     // 不是纯 kernel 文件。
-    if n.contains("initramfs") && !n.contains("sysupgrade") { return FileKind::Factory; }
+    if n.contains("initramfs") && !n.contains("sysupgrade") {
+        return FileKind::Factory;
+    }
     if (has_token(&tok, "kernel") || n.contains("vmlinuz") || n.contains("zimage"))
         && !n.contains("sysupgrade")
-    { return FileKind::Kernel; }
-    if n.contains("factory") { return FileKind::Factory; }
-    if n.contains("sysupgrade") || n.contains("upgrade") { return FileKind::Sysupgrade; }
-    if n.contains("combined") || has_token(&tok, "full") || n.contains("sdcard")
-        || n.contains("squashfs") || matches!(fmt, FwFormat::Vmdk | FwFormat::Vhd | FwFormat::Qcow2)
-    { return FileKind::FullImage; }
-    if n.contains("manifest") || n.contains(".config") || n.ends_with(".json")
+    {
+        return FileKind::Kernel;
+    }
+    if n.contains("factory") {
+        return FileKind::Factory;
+    }
+    if n.contains("sysupgrade") || n.contains("upgrade") {
+        return FileKind::Sysupgrade;
+    }
+    if n.contains("combined")
+        || has_token(&tok, "full")
+        || n.contains("sdcard")
+        || n.contains("squashfs")
+        || matches!(fmt, FwFormat::Vmdk | FwFormat::Vhd | FwFormat::Qcow2)
+    {
+        return FileKind::FullImage;
+    }
+    if n.contains("manifest")
+        || n.contains(".config")
+        || n.ends_with(".json")
         || n.contains("profiles")
-    { return FileKind::Config; }
-    if fmt.is_archive() { return FileKind::Archive; }
-    if fmt.may_be_image() { return FileKind::FullImage; }
-    if fmt == FwFormat::Unknown { return FileKind::Unknown; }
+    {
+        return FileKind::Config;
+    }
+    if fmt.is_archive() {
+        return FileKind::Archive;
+    }
+    if fmt.may_be_image() {
+        return FileKind::FullImage;
+    }
+    if fmt == FwFormat::Unknown {
+        return FileKind::Unknown;
+    }
     FileKind::Other
 }
 
@@ -282,7 +419,9 @@ impl FirmwareFile {
     pub fn new(name: &str, source: FileSource) -> FirmwareFile {
         let format = detect_format(name);
         let kind = classify_kind(name);
-        let version = version::pick(name).map(|v| v.as_display()).unwrap_or_default();
+        let version = version::pick(name)
+            .map(|v| v.as_display())
+            .unwrap_or_default();
         FirmwareFile {
             name: name.to_string(),
             source,
@@ -325,15 +464,29 @@ pub fn infer_arch_hints(name: &str) -> (String, String) {
         return ("x86-64".to_string(), String::new());
     }
     let arch_markers = [
-        "aarch64", "arm64", "x86-64", "x86_64", "amd64", "mipsel", "mips64",
-        "armv7", "armhf", "cortex-a53", "cortex-a7", "cortex-a9", "24kc", "74kc",
+        "aarch64",
+        "arm64",
+        "x86-64",
+        "x86_64",
+        "amd64",
+        "mipsel",
+        "mips64",
+        "armv7",
+        "armhf",
+        "cortex-a53",
+        "cortex-a7",
+        "cortex-a9",
+        "24kc",
+        "74kc",
     ];
     let mut arch = String::new();
     let mut abi = String::new();
     for m in arch_markers {
         if n.contains(m) {
             if m.starts_with("cortex") || m.ends_with("kc") {
-                if abi.is_empty() { abi = m.to_string(); }
+                if abi.is_empty() {
+                    abi = m.to_string();
+                }
             } else if arch.is_empty() {
                 arch = m.to_string();
             }
@@ -375,9 +528,15 @@ pub fn from_release_asset(a: &Value, tag: &str, release_url: &str) -> FirmwareFi
     f.html_url = release_url.to_string();
     f.created_at = val_str(a, "created_at");
     f.updated_at = val_str(a, "updated_at");
-    f.sha256 = if f.digest.len() == 64 { f.digest.clone() } else { String::new() };
+    f.sha256 = if f.digest.len() == 64 {
+        f.digest.clone()
+    } else {
+        String::new()
+    };
     if f.version.is_empty() {
-        f.version = version::pick(tag).map(|v| v.as_display()).unwrap_or_default();
+        f.version = version::pick(tag)
+            .map(|v| v.as_display())
+            .unwrap_or_default();
     }
     let (arch, abi) = infer_arch_hints(&name);
     f.cpu_arch = arch;
@@ -424,9 +583,15 @@ impl FirmwareFile {
             ("format".into(), Value::str(self.format.label())),
             ("kind".into(), Value::str(self.kind.code())),
             ("kind_label".into(), Value::str(self.kind.label())),
-            ("flashable_candidate".into(), Value::Bool(self.kind.is_flashable_candidate())),
+            (
+                "flashable_candidate".into(),
+                Value::Bool(self.kind.is_flashable_candidate()),
+            ),
             ("size".into(), Value::num(self.size)),
-            ("size_human".into(), Value::str(&crate::github::human_size(self.size))),
+            (
+                "size_human".into(),
+                Value::str(&crate::github::human_size(self.size)),
+            ),
             ("sha256".into(), Value::str(&self.sha256)),
             ("digest".into(), Value::str(&self.digest)),
             ("download_url".into(), Value::str(&self.download_url)),
@@ -448,11 +613,13 @@ impl FirmwareFile {
                 Value::Arr(
                     self.inner_files
                         .iter()
-                        .map(|e| Value::Obj(vec![
-                            ("name".into(), Value::str(&e.name)),
-                            ("size".into(), Value::num(e.size)),
-                            ("kind".into(), Value::str(e.kind.code())),
-                        ]))
+                        .map(|e| {
+                            Value::Obj(vec![
+                                ("name".into(), Value::str(&e.name)),
+                                ("size".into(), Value::num(e.size)),
+                                ("kind".into(), Value::str(e.kind.code())),
+                            ])
+                        })
                         .collect(),
                 ),
             ),
@@ -533,7 +700,11 @@ pub fn inspect_zip(data: &[u8]) -> Result<Vec<ArchiveEntry>, ArchiveError> {
     if count > MAX_ARCHIVE_ENTRIES {
         return Err(ArchiveError::TooManyEntries);
     }
-    if cd_off.checked_add(cd_size).map(|x| x > data.len()).unwrap_or(true) {
+    if cd_off
+        .checked_add(cd_size)
+        .map(|x| x > data.len())
+        .unwrap_or(true)
+    {
         return Err(ArchiveError::Truncated);
     }
 
@@ -550,8 +721,12 @@ pub fn inspect_zip(data: &[u8]) -> Result<Vec<ArchiveEntry>, ArchiveError> {
         let extra_len = le16(data, p + 30).ok_or(ArchiveError::Truncated)? as usize;
         let comment_len = le16(data, p + 32).ok_or(ArchiveError::Truncated)? as usize;
         let name_start = p + 46;
-        let name_end = name_start.checked_add(name_len).ok_or(ArchiveError::Truncated)?;
-        let name_bytes = data.get(name_start..name_end).ok_or(ArchiveError::Truncated)?;
+        let name_end = name_start
+            .checked_add(name_len)
+            .ok_or(ArchiveError::Truncated)?;
+        let name_bytes = data
+            .get(name_start..name_end)
+            .ok_or(ArchiveError::Truncated)?;
         let name = String::from_utf8_lossy(name_bytes).to_string();
         safe_entry_name(&name)?;
         if uncomp_size > MAX_SINGLE_UNCOMPRESSED {
@@ -635,8 +810,14 @@ pub fn flashable_from_entries(entries: &[ArchiveEntry]) -> Vec<&ArchiveEntry> {
             e.kind.is_flashable_candidate()
                 && matches!(
                     detect_format(&e.name),
-                    FwFormat::Bin | FwFormat::Img | FwFormat::Gz | FwFormat::Xz
-                        | FwFormat::Zst | FwFormat::Trx | FwFormat::Chk | FwFormat::Ubi
+                    FwFormat::Bin
+                        | FwFormat::Img
+                        | FwFormat::Gz
+                        | FwFormat::Xz
+                        | FwFormat::Zst
+                        | FwFormat::Trx
+                        | FwFormat::Chk
+                        | FwFormat::Ubi
                 )
         })
         .collect()
@@ -696,14 +877,24 @@ fn norm(s: &str) -> String {
             sep = true;
         }
     }
-    while out.ends_with('-') { out.pop(); }
+    while out.ends_with('-') {
+        out.pop();
+    }
     out
 }
 
 /// 多维度匹配：设备型号 / compatible / target / subtarget / CPU 架构 /
 /// ABI / 版本 / 镜像类型 / 内部元数据。规则可配置，不堆积机型特判。
 pub fn match_device(dev: &DeviceInfo, f: &FirmwareFile, rule: Option<&str>) -> MatchResult {
-    let text = norm(&format!("{} {}", f.name, f.inner_files.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join(" ")));
+    let text = norm(&format!(
+        "{} {}",
+        f.name,
+        f.inner_files
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    ));
     let mut basis = Vec::new();
     let mut conflicts = Vec::new();
     let mut score: i32 = 0;
@@ -713,7 +904,10 @@ pub fn match_device(dev: &DeviceInfo, f: &FirmwareFile, rule: Option<&str>) -> M
         return MatchResult {
             level: MatchLevel::Mismatch,
             score: -100,
-            basis: vec![format!("文件类型为 {}，不是可刷写的 sysupgrade/完整镜像", f.kind.label())],
+            basis: vec![format!(
+                "文件类型为 {}，不是可刷写的 sysupgrade/完整镜像",
+                f.kind.label()
+            )],
             conflicts: vec!["文件类型不匹配".into()],
             allow_next: false,
         };
@@ -729,7 +923,11 @@ pub fn match_device(dev: &DeviceInfo, f: &FirmwareFile, rule: Option<&str>) -> M
         }
     }
     // 型号 token 级命中（兼容 "H5000M" 这类独立词）
-    let tokens: BTreeSet<String> = text.split('-').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
+    let tokens: BTreeSet<String> = text
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
     for id in &identities {
         for t in id.split('-') {
             if t.len() >= 4 && tokens.contains(t) {
@@ -759,13 +957,20 @@ pub fn match_device(dev: &DeviceInfo, f: &FirmwareFile, rule: Option<&str>) -> M
     if arch_conflict {
         conflicts.push(format!(
             "架构冲突：固件声明 [{}]，本机为 [{}]",
-            if asset_arch.is_empty() { "未知" } else { &asset_arch },
+            if asset_arch.is_empty() {
+                "未知"
+            } else {
+                &asset_arch
+            },
             dev_arch
         ));
         score -= 120;
     } else if !asset_arch.is_empty() && !dev_arch.is_empty() {
         score += 25;
-        basis.push(format!("架构信息一致/兼容（固件 [{}]，本机 [{}]）", asset_arch, dev_arch));
+        basis.push(format!(
+            "架构信息一致/兼容（固件 [{}]，本机 [{}]）",
+            asset_arch, dev_arch
+        ));
     } else {
         basis.push("文件名未声明架构，无法据此确认架构兼容".into());
         score -= 10;
@@ -823,11 +1028,17 @@ fn detect_arch_conflict(device: &str, asset: &str) -> bool {
         return false;
     }
     let fam = |s: &str| -> u8 {
-        if s.contains("aarch64") || s.contains("arm64") { 1 }
-        else if s.contains("x86") || s.contains("amd64") || s.contains("i386") { 2 }
-        else if s.contains("mips") { 3 }
-        else if s.contains("armv7") || s.contains("armhf") || s.contains("cortex-a7") { 4 }
-        else { 0 }
+        if s.contains("aarch64") || s.contains("arm64") {
+            1
+        } else if s.contains("x86") || s.contains("amd64") || s.contains("i386") {
+            2
+        } else if s.contains("mips") {
+            3
+        } else if s.contains("armv7") || s.contains("armhf") || s.contains("cortex-a7") {
+            4
+        } else {
+            0
+        }
     };
     let (d, a) = (fam(device), fam(asset));
     d != 0 && a != 0 && d != a
@@ -853,11 +1064,16 @@ mod tests {
     #[test]
     fn format_detection_covers_required_extensions() {
         let cases = [
-            ("fw.bin", FwFormat::Bin), ("fw.img", FwFormat::Img),
-            ("fw.img.gz", FwFormat::Gz), ("fw.tar.gz", FwFormat::TarGz),
-            ("fw.tar.xz", FwFormat::TarXz), ("fw.tar.zst", FwFormat::TarZst),
-            ("fw.zip", FwFormat::Zip), ("fw.tar", FwFormat::Tar),
-            ("fw.xz", FwFormat::Xz), ("fw.zst", FwFormat::Zst),
+            ("fw.bin", FwFormat::Bin),
+            ("fw.img", FwFormat::Img),
+            ("fw.img.gz", FwFormat::Gz),
+            ("fw.tar.gz", FwFormat::TarGz),
+            ("fw.tar.xz", FwFormat::TarXz),
+            ("fw.tar.zst", FwFormat::TarZst),
+            ("fw.zip", FwFormat::Zip),
+            ("fw.tar", FwFormat::Tar),
+            ("fw.xz", FwFormat::Xz),
+            ("fw.zst", FwFormat::Zst),
         ];
         for (n, want) in cases {
             assert_eq!(detect_format(n), want, "{n}");
@@ -884,7 +1100,10 @@ mod tests {
         assert_eq!(classify_kind("random.bin"), FileKind::FullImage);
         assert_eq!(classify_kind("debug-symbols.bin"), FileKind::Debug);
         assert!(!classify_kind("debug-symbols.bin").is_flashable_candidate());
-        assert!(!classify_kind("fw.zip").is_flashable_candidate(), "ZIP 不能直接视为固件");
+        assert!(
+            !classify_kind("fw.zip").is_flashable_candidate(),
+            "ZIP 不能直接视为固件"
+        );
     }
 
     #[test]
@@ -901,18 +1120,36 @@ mod tests {
         let a = Value::Obj(vec![
             ("name".into(), Value::str("fw-sysupgrade.bin")),
             ("size".into(), Value::num(12345)),
-            ("digest".into(), Value::str("sha256:8C17EEB1009C9C31420E038243EFF74588ABC833160476DB9C8DD74DAA301F0E")),
-            ("browser_download_url".into(), Value::str("https://example/fw.bin")),
+            (
+                "digest".into(),
+                Value::str(
+                    "sha256:8C17EEB1009C9C31420E038243EFF74588ABC833160476DB9C8DD74DAA301F0E",
+                ),
+            ),
+            (
+                "browser_download_url".into(),
+                Value::str("https://example/fw.bin"),
+            ),
         ]);
         let f = from_release_asset(&a, "v1.2.3", "https://example/release");
         assert_eq!(f.sha256.len(), 64);
-        assert!(f.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(f
+            .sha256
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
         assert_eq!(f.kind, FileKind::Sysupgrade);
     }
 
     #[test]
     fn safe_entry_name_blocks_traversal_and_absolute_paths() {
-        for bad in ["../etc/passwd", "/etc/passwd", "a/../../b", "C:\\boot", "a\\b", "x\0y"] {
+        for bad in [
+            "../etc/passwd",
+            "/etc/passwd",
+            "a/../../b",
+            "C:\\boot",
+            "a\\b",
+            "x\0y",
+        ] {
             assert!(safe_entry_name(bad).is_err(), "{bad} 必须拒绝");
         }
         assert!(safe_entry_name("firmware/H5000M-sysupgrade.bin").is_ok());
@@ -926,26 +1163,44 @@ mod tests {
         for (name, comp, uncomp) in entries {
             let nb = name.as_bytes();
             let local: Vec<u8> = [
-                &0x04034b50u32.to_le_bytes()[..], &20u16.to_le_bytes()[..],
-                &0u16.to_le_bytes()[..], &0u16.to_le_bytes()[..],
-                &0u16.to_le_bytes()[..], &0u16.to_le_bytes()[..], &0u32.to_le_bytes()[..],
-                &comp.to_le_bytes()[..], &uncomp.to_le_bytes()[..],
-                &(nb.len() as u16).to_le_bytes()[..], &0u16.to_le_bytes()[..],
-            ].concat();
+                &0x04034b50u32.to_le_bytes()[..],
+                &20u16.to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u32.to_le_bytes()[..],
+                &comp.to_le_bytes()[..],
+                &uncomp.to_le_bytes()[..],
+                &(nb.len() as u16).to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+            ]
+            .concat();
             let mut l = local;
             l.extend_from_slice(nb);
             let start = offset;
             b.extend_from_slice(&l);
             offset += l.len() as u32;
             let mut c: Vec<u8> = [
-                &0x02014b50u32.to_le_bytes()[..], &20u16.to_le_bytes()[..],
-                &20u16.to_le_bytes()[..], &0u16.to_le_bytes()[..],
-                &0u16.to_le_bytes()[..], &0u16.to_le_bytes()[..], &0u16.to_le_bytes()[..],
-                &0u32.to_le_bytes()[..], &comp.to_le_bytes()[..], &uncomp.to_le_bytes()[..],
-                &(nb.len() as u16).to_le_bytes()[..], &0u16.to_le_bytes()[..],
-                &0u16.to_le_bytes()[..], &0u16.to_le_bytes()[..], &0u16.to_le_bytes()[..],
-                &0u32.to_le_bytes()[..], &start.to_le_bytes()[..],
-            ].concat();
+                &0x02014b50u32.to_le_bytes()[..],
+                &20u16.to_le_bytes()[..],
+                &20u16.to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u32.to_le_bytes()[..],
+                &comp.to_le_bytes()[..],
+                &uncomp.to_le_bytes()[..],
+                &(nb.len() as u16).to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u16.to_le_bytes()[..],
+                &0u32.to_le_bytes()[..],
+                &start.to_le_bytes()[..],
+            ]
+            .concat();
             c.extend_from_slice(nb);
             central.extend_from_slice(&c);
         }
@@ -953,11 +1208,16 @@ mod tests {
         let cd_size = central.len() as u32;
         b.extend_from_slice(&central);
         let eocd: Vec<u8> = [
-            &0x06054b50u32.to_le_bytes()[..], &0u16.to_le_bytes()[..],
-            &0u16.to_le_bytes()[..], &(entries.len() as u16).to_le_bytes()[..],
-            &(entries.len() as u16).to_le_bytes()[..], &cd_size.to_le_bytes()[..],
-            &cd_off.to_le_bytes()[..], &0u16.to_le_bytes()[..],
-        ].concat();
+            &0x06054b50u32.to_le_bytes()[..],
+            &0u16.to_le_bytes()[..],
+            &0u16.to_le_bytes()[..],
+            &(entries.len() as u16).to_le_bytes()[..],
+            &(entries.len() as u16).to_le_bytes()[..],
+            &cd_size.to_le_bytes()[..],
+            &cd_off.to_le_bytes()[..],
+            &0u16.to_le_bytes()[..],
+        ]
+        .concat();
         b.extend_from_slice(&eocd);
         b
     }
@@ -986,17 +1246,27 @@ mod tests {
     #[test]
     fn zip_decompression_bomb_is_rejected() {
         let z = make_zip(&[("huge.bin", 1, 100_000)]);
-        assert_eq!(inspect_zip(&z).unwrap_err(), ArchiveError::DecompressionBomb);
+        assert_eq!(
+            inspect_zip(&z).unwrap_err(),
+            ArchiveError::DecompressionBomb
+        );
         // 单条目未压缩体积超上限同样拦截
         let z2 = make_zip(&[("giant.bin", 100, MAX_SINGLE_UNCOMPRESSED as u32 + 1)]);
-        assert_eq!(inspect_zip(&z2).unwrap_err(), ArchiveError::DecompressionBomb);
+        assert_eq!(
+            inspect_zip(&z2).unwrap_err(),
+            ArchiveError::DecompressionBomb
+        );
     }
 
     #[test]
     fn high_confidence_match_for_own_device() {
-        let mut f = FirmwareFile::new("H5000M-aarch64-26.11.13-sysupgrade.bin", FileSource::ReleaseAsset);
+        let mut f = FirmwareFile::new(
+            "H5000M-aarch64-26.11.13-sysupgrade.bin",
+            FileSource::ReleaseAsset,
+        );
         let (a, abi) = infer_arch_hints(&f.name);
-        f.cpu_arch = a; f.abi = abi;
+        f.cpu_arch = a;
+        f.abi = abi;
         let r = match_device(&dev(), &f, None);
         assert_eq!(r.level, MatchLevel::High, "{:?} {:?}", r.level, r.basis);
         assert!(r.allow_next);
@@ -1005,9 +1275,13 @@ mod tests {
 
     #[test]
     fn wrong_arch_is_mismatch_not_unconfirmed() {
-        let mut f = FirmwareFile::new("H5000M-mipsel-24kc-sysupgrade.bin", FileSource::ReleaseAsset);
+        let mut f = FirmwareFile::new(
+            "H5000M-mipsel-24kc-sysupgrade.bin",
+            FileSource::ReleaseAsset,
+        );
         let (a, abi) = infer_arch_hints(&f.name);
-        f.cpu_arch = a; f.abi = abi;
+        f.cpu_arch = a;
+        f.abi = abi;
         let r = match_device(&dev(), &f, None);
         assert_eq!(r.level, MatchLevel::Mismatch);
         assert!(!r.allow_next);

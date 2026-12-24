@@ -15,7 +15,7 @@
 
 use crate::cache::{self, Envelope, COMPAT_FILE, TTL_COMPAT};
 use crate::device::DeviceInfo;
-use crate::firmware::{match_device, FirmwareFile, FileSource, MatchLevel, MatchResult};
+use crate::firmware::{match_device, FileSource, FirmwareFile, MatchLevel, MatchResult};
 use crate::json::Value;
 use crate::model::{self, ApiMeta};
 
@@ -23,8 +23,16 @@ pub const MODEL: &str = "compat";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompatState {
-    NotChecked, Checking, Compatible, Risk, Unconfirmed, Incompatible,
-    Corrupted, UnsupportedFormat, ChecksumFailed, LocalVerifyFailed,
+    NotChecked,
+    Checking,
+    Compatible,
+    Risk,
+    Unconfirmed,
+    Incompatible,
+    Corrupted,
+    UnsupportedFormat,
+    ChecksumFailed,
+    LocalVerifyFailed,
 }
 
 impl CompatState {
@@ -78,8 +86,10 @@ impl CompatState {
     pub fn is_blocking(self) -> bool {
         matches!(
             self,
-            CompatState::Incompatible | CompatState::Corrupted
-                | CompatState::UnsupportedFormat | CompatState::ChecksumFailed
+            CompatState::Incompatible
+                | CompatState::Corrupted
+                | CompatState::UnsupportedFormat
+                | CompatState::ChecksumFailed
                 | CompatState::LocalVerifyFailed
         )
     }
@@ -130,15 +140,36 @@ impl CompatCheck {
             ("state_label".into(), Value::str(&self.label)),
             ("reason".into(), Value::str(&self.reason)),
             ("match_level".into(), Value::str(self.match_level.code())),
-            ("match_level_label".into(), Value::str(self.match_level.label())),
-            ("match_score".into(), Value::num(self.match_score.max(0) as u64)),
-            ("basis".into(), Value::Arr(self.basis.iter().map(|s| Value::str(s)).collect())),
-            ("conflicts".into(), Value::Arr(self.conflicts.iter().map(|s| Value::str(s)).collect())),
-            ("layers".into(), Value::Arr(self.layers.iter().map(|l| l.to_json()).collect())),
+            (
+                "match_level_label".into(),
+                Value::str(self.match_level.label()),
+            ),
+            (
+                "match_score".into(),
+                Value::num(self.match_score.max(0) as u64),
+            ),
+            (
+                "basis".into(),
+                Value::Arr(self.basis.iter().map(|s| Value::str(s)).collect()),
+            ),
+            (
+                "conflicts".into(),
+                Value::Arr(self.conflicts.iter().map(|s| Value::str(s)).collect()),
+            ),
+            (
+                "layers".into(),
+                Value::Arr(self.layers.iter().map(|l| l.to_json()).collect()),
+            ),
             ("can_upgrade".into(), Value::Bool(self.can_upgrade)),
-            ("requires_confirm".into(), Value::Bool(self.requires_confirm)),
+            (
+                "requires_confirm".into(),
+                Value::Bool(self.requires_confirm),
+            ),
             ("checked_at".into(), Value::num(self.checked_at)),
-            ("checked_at_local".into(), Value::str(&crate::cache::human_ts(self.checked_at))),
+            (
+                "checked_at_local".into(),
+                Value::str(&crate::cache::human_ts(self.checked_at)),
+            ),
         ])
     }
 }
@@ -217,9 +248,8 @@ impl CompatModel {
             c.get("basis")
                 .and_then(|b| b.as_arr())
                 .map(|bs| {
-                    bs.iter().any(|s| {
-                        s.as_str().map(|t| t.contains("配置规则")).unwrap_or(false)
-                    })
+                    bs.iter()
+                        .any(|s| s.as_str().map(|t| t.contains("配置规则")).unwrap_or(false))
                 })
                 .unwrap_or(false)
         });
@@ -229,7 +259,10 @@ impl CompatModel {
             label: gs(p, "state_label"),
             detail: gs(p, "detail"),
             checks: Vec::new(), // 详细列表在 refresh 时重建，缓存只保留汇总
-            selected: p.get("selected").and_then(|x| x.as_u64()).map(|x| x as usize),
+            selected: p
+                .get("selected")
+                .and_then(|x| x.as_u64())
+                .map(|x| x as usize),
             check_count,
             best_level,
             best_name,
@@ -281,14 +314,29 @@ impl CompatModel {
                 },
             ),
             ("can_upgrade".into(), Value::Bool(self.state.can_flash())),
-            ("supports_sysupgrade_test".into(), Value::Bool(crate::device::supports_sysupgrade_test())),
+            (
+                "supports_sysupgrade_test".into(),
+                Value::Bool(crate::device::supports_sysupgrade_test()),
+            ),
         ];
-        model::frame(MODEL, self.state.code(), &self.label, data, &self.meta, self.ttl)
+        model::frame(
+            MODEL,
+            self.state.code(),
+            &self.label,
+            data,
+            &self.meta,
+            self.ttl,
+        )
     }
 
     /// 独立刷新：输入是「已发现的候选文件」，由调用方从 Releases/Artifacts
     /// 模型**只读**取得；本模型不发起任何 GitHub 请求，也不写其他模型缓存。
-    pub fn refresh(device: DeviceInfo, files: Vec<FirmwareFile>, rule: Option<&str>, force: bool) -> CompatModel {
+    pub fn refresh(
+        device: DeviceInfo,
+        files: Vec<FirmwareFile>,
+        rule: Option<&str>,
+        force: bool,
+    ) -> CompatModel {
         let ttl = cache::ttl_from_uci("ttl_compat", TTL_COMPAT);
         if !force {
             if let Some(env) = cache::usable(COMPAT_FILE, ttl) {
@@ -309,8 +357,11 @@ impl CompatModel {
             .collect();
 
         // 按置信度排序：高置信度优先；同为无法确认的不排到最前误导用户
-        checks.sort_by(|a, b| rank(&b.match_level).cmp(&rank(&a.match_level))
-            .then(b.match_score.cmp(&a.match_score)));
+        checks.sort_by(|a, b| {
+            rank(&b.match_level)
+                .cmp(&rank(&a.match_level))
+                .then(b.match_score.cmp(&a.match_score))
+        });
 
         let selected = checks
             .iter()
@@ -320,13 +371,26 @@ impl CompatModel {
         let (state, detail) = if checks.is_empty() {
             (
                 CompatState::Unconfirmed,
-                "未发现可识别的固件候选文件；不等于设备不兼容，可能是产物尚未生成或文件无法识别".into(),
+                "未发现可识别的固件候选文件；不等于设备不兼容，可能是产物尚未生成或文件无法识别"
+                    .into(),
             )
         } else if let Some(i) = selected {
             if checks[i].state == CompatState::Compatible {
-                (CompatState::Compatible, format!("已找到确认兼容的固件 [{}]，仍需下载后完成完整性与本机验证", checks[i].file.name))
+                (
+                    CompatState::Compatible,
+                    format!(
+                        "已找到确认兼容的固件 [{}]，仍需下载后完成完整性与本机验证",
+                        checks[i].file.name
+                    ),
+                )
             } else {
-                (CompatState::Risk, format!("找到 [{}] 但存在兼容性风险，需人工确认", checks[i].file.name))
+                (
+                    CompatState::Risk,
+                    format!(
+                        "找到 [{}] 但存在兼容性风险，需人工确认",
+                        checks[i].file.name
+                    ),
+                )
             }
         } else if checks.iter().any(|c| c.state.is_blocking()) {
             let reasons: Vec<String> = checks
@@ -334,7 +398,10 @@ impl CompatModel {
                 .filter(|c| c.state.is_blocking())
                 .map(|c| format!("{}: {}", c.file.name, c.reason))
                 .collect();
-            (CompatState::Incompatible, format!("存在明确不兼容/损坏的候选：{}", reasons.join("; ")))
+            (
+                CompatState::Incompatible,
+                format!("存在明确不兼容/损坏的候选：{}", reasons.join("; ")),
+            )
         } else {
             (
                 CompatState::Unconfirmed,
@@ -370,9 +437,15 @@ impl CompatModel {
             None
         } else {
             Some(match self.state {
-                CompatState::Unconfirmed => "当前设备的兼容性尚无法确认，因此暂不允许自动刷写".into(),
+                CompatState::Unconfirmed => {
+                    "当前设备的兼容性尚无法确认，因此暂不允许自动刷写".into()
+                }
                 CompatState::Incompatible => format!("固件明确不兼容：{}", self.detail),
-                _ => format!("兼容性检查未通过（{}）：{}", self.state.label(), self.detail),
+                _ => format!(
+                    "兼容性检查未通过（{}）：{}",
+                    self.state.label(),
+                    self.detail
+                ),
             })
         }
     }
@@ -417,10 +490,19 @@ pub fn evaluate(device: DeviceInfo, f: &FirmwareFile, rule: Option<&str>) -> Com
             f.name,
             f.format.label(),
             f.kind.label(),
-            if l1_ok { "进入候选" } else { "非候选文件" }
+            if l1_ok {
+                "进入候选"
+            } else {
+                "非候选文件"
+            }
         ),
     });
-    basis.push(format!("来源：{}；格式：{}；识别类型：{}", f.source.label(), f.format.label(), f.kind.label()));
+    basis.push(format!(
+        "来源：{}；格式：{}；识别类型：{}",
+        f.source.label(),
+        f.format.label(),
+        f.kind.label()
+    ));
 
     if !l1_ok {
         return CompatCheck {
@@ -440,7 +522,10 @@ pub fn evaluate(device: DeviceInfo, f: &FirmwareFile, rule: Option<&str>) -> Com
     }
 
     // ---- L2 内部元数据识别 ----
-    let inner_flashable = f.inner_files.iter().any(|e| e.kind.is_flashable_candidate());
+    let inner_flashable = f
+        .inner_files
+        .iter()
+        .any(|e| e.kind.is_flashable_candidate());
     let l2_ok = !f.inner_files.is_empty() || !f.sha256.is_empty() || f.format.may_be_image();
     layers.push(LayerResult {
         layer: 2,
@@ -450,7 +535,10 @@ pub fn evaluate(device: DeviceInfo, f: &FirmwareFile, rule: Option<&str>) -> Com
             format!(
                 "压缩包内解析到 {} 个条目，其中 {} 个是可刷写镜像候选",
                 f.inner_files.len(),
-                f.inner_files.iter().filter(|e| e.kind.is_flashable_candidate()).count()
+                f.inner_files
+                    .iter()
+                    .filter(|e| e.kind.is_flashable_candidate())
+                    .count()
             )
         } else if !f.sha256.is_empty() {
             "GitHub 资产提供可信 SHA-256 digest，可作为完整性依据".into()
@@ -483,7 +571,11 @@ pub fn evaluate(device: DeviceInfo, f: &FirmwareFile, rule: Option<&str>) -> Com
             file: f.clone(),
             state: CompatState::Incompatible,
             label: CompatState::Incompatible.label().into(),
-            reason: if conflicts.is_empty() { "多维度比对未通过".into() } else { conflicts.join("；") },
+            reason: if conflicts.is_empty() {
+                "多维度比对未通过".into()
+            } else {
+                conflicts.join("；")
+            },
             match_level: m.level,
             match_score: m.score,
             basis,
@@ -606,11 +698,7 @@ pub fn finalize_after_download(
     c.reason = if c.state == CompatState::Compatible {
         format!("已通过 L1-L5 全部验证（{}），允许进入刷写流程", l5_detail)
     } else {
-        format!(
-            "本机验证未通过：{}；{}",
-            l4_detail,
-            l5_detail
-        )
+        format!("本机验证未通过：{}；{}", l4_detail, l5_detail)
     };
     c
 }
@@ -650,9 +738,8 @@ fn download_check(
     if !l4_basis && l5_passed && c.state == CompatState::ChecksumFailed {
         c.state = CompatState::Unconfirmed;
         c.label = CompatState::Unconfirmed.label().into();
-        c.reason = format!(
-            "{l4_detail}；{l5_detail}。缺少校验依据，兼容性尚无法确认，不会自动宣称可刷写"
-        );
+        c.reason =
+            format!("{l4_detail}；{l5_detail}。缺少校验依据，兼容性尚无法确认，不会自动宣称可刷写");
         c.can_upgrade = false;
         c.requires_confirm = true;
     }
@@ -760,7 +847,11 @@ mod tests {
     fn explicit_mismatch_has_concrete_reason() {
         let c = evaluate(dev(), &fw("H5000M-mipsel-24kc-sysupgrade.bin"), None);
         assert_eq!(c.state, CompatState::Incompatible);
-        assert!(c.reason.contains("架构冲突"), "明确不兼容必须给具体原因: {}", c.reason);
+        assert!(
+            c.reason.contains("架构冲突"),
+            "明确不兼容必须给具体原因: {}",
+            c.reason
+        );
         assert!(!c.conflicts.is_empty());
     }
 
@@ -768,7 +859,11 @@ mod tests {
     fn checksum_file_is_filtered_out_not_device_mismatch() {
         let m = CompatModel::refresh(dev(), vec![fw("sha256sums")], None, true);
         assert!(m.checks.is_empty());
-        assert_eq!(m.state, CompatState::Unconfirmed, "识别失败不得判设备不兼容");
+        assert_eq!(
+            m.state,
+            CompatState::Unconfirmed,
+            "识别失败不得判设备不兼容"
+        );
         assert!(!m.state.is_blocking(), "识别失败不得阻断为明确不兼容");
         assert!(m.detail.contains("不等于设备不兼容"));
     }
@@ -776,7 +871,15 @@ mod tests {
     #[test]
     fn finalize_after_download_can_promote_to_compatible() {
         let f = fw("H5000M-aarch64-26.11.13-sysupgrade.bin");
-        let c = finalize_after_download(dev(), &f, None, true, "SHA256 一致", true, "sysupgrade -T 通过");
+        let c = finalize_after_download(
+            dev(),
+            &f,
+            None,
+            true,
+            "SHA256 一致",
+            true,
+            "sysupgrade -T 通过",
+        );
         assert_eq!(c.state, CompatState::Compatible);
         assert!(c.can_upgrade);
         assert!(c.layers.iter().all(|l| l.passed));
@@ -785,7 +888,15 @@ mod tests {
     #[test]
     fn failed_local_verification_blocks_flashing() {
         let f = fw("H5000M-aarch64-26.11.13-sysupgrade.bin");
-        let c = finalize_after_download(dev(), &f, None, true, "SHA256 一致", false, "sysupgrade -T 拒绝");
+        let c = finalize_after_download(
+            dev(),
+            &f,
+            None,
+            true,
+            "SHA256 一致",
+            false,
+            "sysupgrade -T 拒绝",
+        );
         assert_eq!(c.state, CompatState::LocalVerifyFailed);
         assert!(!c.can_upgrade);
     }
@@ -793,7 +904,15 @@ mod tests {
     #[test]
     fn failed_checksum_blocks_flashing() {
         let f = fw("H5000M-aarch64-26.11.13-sysupgrade.bin");
-        let c = finalize_after_download(dev(), &f, None, false, "SHA256 不匹配", true, "sysupgrade -T 通过");
+        let c = finalize_after_download(
+            dev(),
+            &f,
+            None,
+            false,
+            "SHA256 不匹配",
+            true,
+            "sysupgrade -T 通过",
+        );
         assert_eq!(c.state, CompatState::ChecksumFailed);
         assert!(!c.can_upgrade);
     }
@@ -817,24 +936,51 @@ mod tests {
     fn download_check_missing_basis_is_unconfirmed_not_failure() {
         let hash = "a".repeat(64);
         let ok = download_check(
-            dev(), "sysupgrade.bin", 1024, &hash, None,
-            true, true, "SHA256 一致", true, "sysupgrade -T 通过",
+            dev(),
+            "sysupgrade.bin",
+            1024,
+            &hash,
+            None,
+            true,
+            true,
+            "SHA256 一致",
+            true,
+            "sysupgrade -T 通过",
         );
         assert_eq!(ok.state, CompatState::Compatible);
         assert!(ok.can_upgrade);
 
         let no_basis = download_check(
-            dev(), "sysupgrade.bin", 1024, &hash, None,
-            false, false, "未提供校验依据，仅记录本地 SHA256",
-            true, "sysupgrade -T 通过",
+            dev(),
+            "sysupgrade.bin",
+            1024,
+            &hash,
+            None,
+            false,
+            false,
+            "未提供校验依据，仅记录本地 SHA256",
+            true,
+            "sysupgrade -T 通过",
         );
-        assert_eq!(no_basis.state, CompatState::Unconfirmed, "缺少校验依据≠校验失败");
+        assert_eq!(
+            no_basis.state,
+            CompatState::Unconfirmed,
+            "缺少校验依据≠校验失败"
+        );
         assert!(!no_basis.can_upgrade);
         assert!(!no_basis.reason.contains("校验失败"));
 
         let l5_fail = download_check(
-            dev(), "sysupgrade.bin", 1024, &hash, None,
-            true, true, "SHA256 一致", false, "sysupgrade -T 拒绝",
+            dev(),
+            "sysupgrade.bin",
+            1024,
+            &hash,
+            None,
+            true,
+            true,
+            "SHA256 一致",
+            false,
+            "sysupgrade -T 拒绝",
         );
         assert_eq!(l5_fail.state, CompatState::LocalVerifyFailed);
         assert!(!l5_fail.can_upgrade);

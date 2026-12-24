@@ -170,7 +170,10 @@ impl DeviceInfo {
                 Value::Arr(self.upgrade_methods.iter().map(|s| Value::str(s)).collect()),
             ),
             ("platform".into(), Value::str(display(&self.platform))),
-            ("complete".into(), Value::Bool(self.unknown_fields().is_empty())),
+            (
+                "complete".into(),
+                Value::Bool(self.unknown_fields().is_empty()),
+            ),
             (
                 "unknown_fields".into(),
                 Value::Arr(
@@ -355,7 +358,9 @@ pub fn collect() -> DeviceInfo {
     // ---- 3. 型号 / board_name / board_id ----
     d.model = read_trim("/tmp/sysinfo/model").unwrap_or_default();
     if d.model.is_empty() {
-        d.model = kv(&osrel, "OPENWRT_BOARD").or_else(|| kv(&osrel, "OPENWRT_DEVICE")).unwrap_or_default();
+        d.model = kv(&osrel, "OPENWRT_BOARD")
+            .or_else(|| kv(&osrel, "OPENWRT_DEVICE"))
+            .unwrap_or_default();
     }
     if !d.model.is_empty() {
         src!("model", "sysinfo/os-release");
@@ -594,7 +599,10 @@ mod tests {
         let text = "DISTRIB_ID='ImmortalWrt'\nDISTRIB_RELEASE=\"24.10.0\"\nDISTRIB_TARGET=mediatek/filogic\nEMPTY=''\n";
         assert_eq!(kv(text, "DISTRIB_ID").as_deref(), Some("ImmortalWrt"));
         assert_eq!(kv(text, "DISTRIB_RELEASE").as_deref(), Some("24.10.0"));
-        assert_eq!(kv(text, "DISTRIB_TARGET").as_deref(), Some("mediatek/filogic"));
+        assert_eq!(
+            kv(text, "DISTRIB_TARGET").as_deref(),
+            Some("mediatek/filogic")
+        );
         assert_eq!(kv(text, "EMPTY"), None);
         assert_eq!(kv(text, "MISSING"), None);
     }
@@ -614,13 +622,19 @@ mod tests {
     #[test]
     fn abi_only_derived_from_explicit_suffix() {
         // 标准 arch_abi 形式：后缀确为 CPU/浮点变体
-        assert_eq!(derive_abi("aarch64_cortex-a53").as_deref(), Some("cortex-a53"));
+        assert_eq!(
+            derive_abi("aarch64_cortex-a53").as_deref(),
+            Some("cortex-a53")
+        );
         assert_eq!(derive_abi("mipsel_24kc").as_deref(), Some("24kc"));
         assert_eq!(
             derive_abi("arm_cortex-a7_neon-vfpv4").as_deref(),
             Some("cortex-a7_neon-vfpv4")
         );
-        assert_eq!(derive_abi("aarch64-cortex-a53").as_deref(), Some("cortex-a53"));
+        assert_eq!(
+            derive_abi("aarch64-cortex-a53").as_deref(),
+            Some("cortex-a53")
+        );
 
         // 真实 OpenWrt 25.12.0 回归：x86_64 的 "64" 是 CPU 位宽，不是 ABI
         assert_eq!(derive_abi("x86_64"), None, "x86_64 不得推导 abi=64");
@@ -649,7 +663,10 @@ mod tests {
     #[test]
     fn normalize_handles_vendor_comma_form() {
         assert_eq!(normalize("Hiveton,H5000M"), "hiveton-h5000m");
-        assert_eq!(normalize("  Xiaomi Router AX3000T "), "xiaomi-router-ax3000t");
+        assert_eq!(
+            normalize("  Xiaomi Router AX3000T "),
+            "xiaomi-router-ax3000t"
+        );
     }
 
     #[test]

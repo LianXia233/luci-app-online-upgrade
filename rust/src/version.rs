@@ -111,9 +111,7 @@ impl Version {
                 }
             })
         };
-        let build = caps
-            .get(4)
-            .and_then(|x| x.as_str().parse::<u64>().ok());
+        let build = caps.get(4).and_then(|x| x.as_str().parse::<u64>().ok());
 
         let mut raw = core.to_string();
         match &pre {
@@ -127,7 +125,12 @@ impl Version {
         if let Some(n) = build {
             raw.push_str(&format!("-r{n}"));
         }
-        Some(Version { nums, pre, build, raw })
+        Some(Version {
+            nums,
+            pre,
+            build,
+            raw,
+        })
     }
 
     fn from_dash_date(caps: &regex::Captures<'_>) -> Option<Version> {
@@ -319,9 +322,17 @@ pub fn pick_best(text: &str) -> Option<VersionHit> {
             // 只看紧邻前置窗口：既避免固件名里偶然出现 "image"/"kernel" 之类
             // 被远处上下文误伤，也能让 "linux-6.6.73" 这类内核版本降权。
             // 关键词用词干，因为前置窗口会在数字前的分隔符处截断。
-            if ["kernel", "linux", "gcc", "toolchain", "u-boot", "uclibc", "musl"]
-                .iter()
-                .any(|k| before.contains(k))
+            if [
+                "kernel",
+                "linux",
+                "gcc",
+                "toolchain",
+                "u-boot",
+                "uclibc",
+                "musl",
+            ]
+            .iter()
+            .any(|k| before.contains(k))
             {
                 score -= 12;
                 ev.push("紧邻内核/工具链上下文，已降权".into());
@@ -394,12 +405,7 @@ pub fn pick_best(text: &str) -> Option<VersionHit> {
     }
 
     out.into_iter()
-        .max_by(|a, b| {
-            a.hit
-                .score
-                .cmp(&b.hit.score)
-                .then(a.index.cmp(&b.index))
-        })
+        .max_by(|a, b| a.hit.score.cmp(&b.hit.score).then(a.index.cmp(&b.index)))
         .map(|c| c.hit)
 }
 
@@ -491,7 +497,10 @@ mod tests {
     fn v_prefix_and_multisegment() {
         assert_eq!(picked("v25.12.0.1-image.bin").as_deref(), Some("25.12.0.1"));
         assert_eq!(picked("fw-v1.2.3.bin").as_deref(), Some("1.2.3"));
-        assert_eq!(picked("1.2.3.4.5.6-sysupgrade.bin").as_deref(), Some("1.2.3.4.5.6"));
+        assert_eq!(
+            picked("1.2.3.4.5.6-sysupgrade.bin").as_deref(),
+            Some("1.2.3.4.5.6")
+        );
     }
 
     #[test]
@@ -505,11 +514,23 @@ mod tests {
     #[test]
     fn suffixes_are_preserved_and_compared() {
         assert_eq!(picked("2.6.9-r1.apk").as_deref(), Some("2.6.9-r1"));
-        assert!(pick("2.6.9-r1").unwrap().compare(&pick("2.6.9").unwrap()).is_gt());
-        assert!(pick("2.6.9-r2").unwrap().compare(&pick("2.6.9-r1").unwrap()).is_gt());
+        assert!(pick("2.6.9-r1")
+            .unwrap()
+            .compare(&pick("2.6.9").unwrap())
+            .is_gt());
+        assert!(pick("2.6.9-r2")
+            .unwrap()
+            .compare(&pick("2.6.9-r1").unwrap())
+            .is_gt());
         assert_eq!(picked("25.12.0-rc1.bin").as_deref(), Some("25.12.0-rc1"));
-        assert_eq!(picked("25.12.0-SNAPSHOT.bin").as_deref(), Some("25.12.0-SNAPSHOT"));
-        assert!(pick("25.12.0-SNAPSHOT").unwrap().compare(&pick("25.12.0").unwrap()).is_lt());
+        assert_eq!(
+            picked("25.12.0-SNAPSHOT.bin").as_deref(),
+            Some("25.12.0-SNAPSHOT")
+        );
+        assert!(pick("25.12.0-SNAPSHOT")
+            .unwrap()
+            .compare(&pick("25.12.0").unwrap())
+            .is_lt());
     }
 
     #[test]
@@ -526,9 +547,15 @@ mod tests {
     #[test]
     fn date_formats_are_normalized() {
         assert_eq!(picked("自用-26.11.07").as_deref(), Some("26.11.07"));
-        assert_eq!(picked("release-2026-11-15.zip").as_deref(), Some("2026.11.15"));
+        assert_eq!(
+            picked("release-2026-11-15.zip").as_deref(),
+            Some("2026.11.15")
+        );
         assert_eq!(picked("build_26-11-15.bin").as_deref(), Some("26.11.15"));
-        assert_eq!(picked("firmware-20261115.bin").as_deref(), Some("2026.11.15"));
+        assert_eq!(
+            picked("firmware-20261115.bin").as_deref(),
+            Some("2026.11.15")
+        );
         assert!(pick("2026-11-15").unwrap().is_date_tag());
         assert!(pick("26-11-15").unwrap().is_date_tag());
         assert_eq!(picked("自用构建"), None);
@@ -563,25 +590,70 @@ mod tests {
         assert_eq!(short.compare(&long), Ordering::Equal);
         assert_eq!(long.compare(&short), Ordering::Equal);
         // 4 位年跨年同样正确
-        assert_eq!(pick("2026.01.05").unwrap().compare(&pick("26.01.05").unwrap()), Ordering::Equal);
+        assert_eq!(
+            pick("2026.01.05")
+                .unwrap()
+                .compare(&pick("26.01.05").unwrap()),
+            Ordering::Equal
+        );
         // 日期型版本之间的先后不被年份宽度干扰
-        assert_eq!(pick("26.11.16").unwrap().compare(&pick("2026.11.15").unwrap()), Ordering::Greater);
-        assert_eq!(pick("2026.11.14").unwrap().compare(&pick("26.11.16").unwrap()), Ordering::Less);
+        assert_eq!(
+            pick("26.11.16")
+                .unwrap()
+                .compare(&pick("2026.11.15").unwrap()),
+            Ordering::Greater
+        );
+        assert_eq!(
+            pick("2026.11.14")
+                .unwrap()
+                .compare(&pick("26.11.16").unwrap()),
+            Ordering::Less
+        );
         // 普通版本号（非日期）不受影响：4 位数值仍按数值比较
-        assert_eq!(pick("2026.11.16.1").unwrap().compare(&pick("26.11.16.1").unwrap()), Ordering::Greater);
+        assert_eq!(
+            pick("2026.11.16.1")
+                .unwrap()
+                .compare(&pick("26.11.16.1").unwrap()),
+            Ordering::Greater
+        );
     }
 
     #[test]
     fn common_version_formats_compare() {
         // 预发布 < 正式版；rc < beta 的反向（rc 更接近正式）
-        assert_eq!(pick("25.12.0-rc1").unwrap().compare(&pick("25.12.0").unwrap()), Ordering::Less);
-        assert_eq!(pick("25.12.0-beta2").unwrap().compare(&pick("25.12.0-rc1").unwrap()), Ordering::Less);
+        assert_eq!(
+            pick("25.12.0-rc1")
+                .unwrap()
+                .compare(&pick("25.12.0").unwrap()),
+            Ordering::Less
+        );
+        assert_eq!(
+            pick("25.12.0-beta2")
+                .unwrap()
+                .compare(&pick("25.12.0-rc1").unwrap()),
+            Ordering::Less
+        );
         // 构建号 -rN：同版本可比较
-        assert_eq!(pick("2.6.10-r1").unwrap().compare(&pick("2.6.10-r2").unwrap()), Ordering::Less);
+        assert_eq!(
+            pick("2.6.10-r1")
+                .unwrap()
+                .compare(&pick("2.6.10-r2").unwrap()),
+            Ordering::Less
+        );
         // SNAPSHOT 低于正式发布
-        assert_eq!(pick("25.12.0-SNAPSHOT").unwrap().compare(&pick("25.12.0").unwrap()), Ordering::Less);
+        assert_eq!(
+            pick("25.12.0-SNAPSHOT")
+                .unwrap()
+                .compare(&pick("25.12.0").unwrap()),
+            Ordering::Less
+        );
         // v 前缀不影响
-        assert_eq!(pick("v26.11.16").unwrap().compare(&pick("26.11.16").unwrap()), Ordering::Equal);
+        assert_eq!(
+            pick("v26.11.16")
+                .unwrap()
+                .compare(&pick("26.11.16").unwrap()),
+            Ordering::Equal
+        );
     }
 
     #[test]
@@ -594,9 +666,18 @@ mod tests {
 
     #[test]
     fn fuzzy_agreement_handles_year_width_and_padding() {
-        assert!(versions_agree(&pick("26.11.15").unwrap(), &pick("2026.11.15").unwrap()));
-        assert!(versions_agree(&pick("2.6.9").unwrap(), &pick("v2.6.9.0").unwrap()));
-        assert!(!versions_agree(&pick("26.11.15").unwrap(), &pick("26.11.14").unwrap()));
+        assert!(versions_agree(
+            &pick("26.11.15").unwrap(),
+            &pick("2026.11.15").unwrap()
+        ));
+        assert!(versions_agree(
+            &pick("2.6.9").unwrap(),
+            &pick("v2.6.9.0").unwrap()
+        ));
+        assert!(!versions_agree(
+            &pick("26.11.15").unwrap(),
+            &pick("26.11.14").unwrap()
+        ));
     }
 
     #[test]
@@ -611,7 +692,10 @@ mod tests {
     fn days_from_civil_roundtrip() {
         let d = days_from_civil(2026, 11, 15);
         assert_eq!(civil_from_days(d), (2026, 11, 15));
-        assert_eq!(days_from_civil(2026, 11, 13) - days_from_civil(2026, 11, 10), 3);
+        assert_eq!(
+            days_from_civil(2026, 11, 13) - days_from_civil(2026, 11, 10),
+            3
+        );
     }
 
     #[test]
@@ -639,8 +723,17 @@ mod tests {
 
     #[test]
     fn prefix_suffix_and_fuzzy_agreement_edges() {
-        assert_eq!(picked("firmware-v1.2.3.4.5-rc2-r1.bin").as_deref(), Some("1.2.3.4.5-rc2-r1"));
-        assert!(versions_agree(&pick("自用-26.11.15").unwrap(), &pick("2026.11.15").unwrap()));
-        assert!(!versions_agree(&pick("26.11.15").unwrap(), &pick("26.11.15.1").unwrap()));
+        assert_eq!(
+            picked("firmware-v1.2.3.4.5-rc2-r1.bin").as_deref(),
+            Some("1.2.3.4.5-rc2-r1")
+        );
+        assert!(versions_agree(
+            &pick("自用-26.11.15").unwrap(),
+            &pick("2026.11.15").unwrap()
+        ));
+        assert!(!versions_agree(
+            &pick("26.11.15").unwrap(),
+            &pick("26.11.15.1").unwrap()
+        ));
     }
 }

@@ -112,7 +112,11 @@ pub fn effective_tag(tag: &str, tag_rule: &str) -> String {
     let t = tag.trim();
     let rule = tag_rule.trim();
     if rule.is_empty() {
-        return if t.is_empty() { DEFAULT_TAG.to_string() } else { t.to_string() };
+        return if t.is_empty() {
+            DEFAULT_TAG.to_string()
+        } else {
+            t.to_string()
+        };
     }
     if t.is_empty() || t.eq_ignore_ascii_case(DEFAULT_TAG) {
         return format!("latest@{rule}");
@@ -400,8 +404,7 @@ fn decide(
     local: &crate::localver::LocalVersion,
     local_ver: Option<&crate::version::Version>,
 ) -> Decision {
-    let weak = local.confidence != crate::localver::Confidence::Strong
-        || local.basis_score < 60;
+    let weak = local.confidence != crate::localver::Confidence::Strong || local.basis_score < 60;
     match (local_ver, target) {
         (Some(c), Some(t)) => match c.compare(t) {
             std::cmp::Ordering::Less => Decision {
@@ -847,8 +850,14 @@ pub async fn check(client: &reqwest::Client) -> Value {
     // published_at 可能早于资产 updated_at 约 1 小时，前端两处分别展示。
     let (published, created) = match matched_rel {
         Some(rel) => (
-            rel.get("published_at").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            rel.get("created_at").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            rel.get("published_at")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            rel.get("created_at")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
         ),
         None => (String::new(), String::new()),
     };
@@ -960,9 +969,15 @@ pub async fn check(client: &reqwest::Client) -> Value {
         ("updated".into(), Value::str(&updated)),
         ("updated_local".into(), Value::str(&utc_to_local(&updated))),
         ("published_at".into(), Value::str(&published)),
-        ("published_at_local".into(), Value::str(&utc_to_local(&published))),
+        (
+            "published_at_local".into(),
+            Value::str(&utc_to_local(&published)),
+        ),
         ("created_at".into(), Value::str(&created)),
-        ("created_at_local".into(), Value::str(&utc_to_local(&created))),
+        (
+            "created_at_local".into(),
+            Value::str(&utc_to_local(&created)),
+        ),
         ("version".into(), Value::str(&fw_version)),
         ("version_source".into(), Value::str(version_source)),
         ("tag_version".into(), Value::str(&tag_version)),
@@ -1019,7 +1034,11 @@ pub async fn check(client: &reqwest::Client) -> Value {
             "[check] 版本辅助特征: 标签 {} / 资产名 {} {}",
             tag_version,
             fw_version,
-            if agree { "一致" } else { "不一致，建议核对" }
+            if agree {
+                "一致"
+            } else {
+                "不一致，建议核对"
+            }
         );
     }
     if !target_evidence.is_empty() {
@@ -1092,7 +1111,10 @@ pub async fn check(client: &reqwest::Client) -> Value {
                     "local_basis_score".into(),
                     Value::num(local.basis_score as u64),
                 ),
-                ("local_evidence".into(), Value::str(&local.evidence.join("；"))),
+                (
+                    "local_evidence".into(),
+                    Value::str(&local.evidence.join("；")),
+                ),
                 ("local_advice".into(), Value::str(&local.advice)),
                 ("tag_version".into(), Value::str(&tag_version)),
                 (
@@ -1397,7 +1419,11 @@ mod tests {
                 crate::localver::Confidence::None
             },
             build_ymd: None,
-            basis_score: if crate::version::pick(value).is_some() { 85 } else { 0 },
+            basis_score: if crate::version::pick(value).is_some() {
+                85
+            } else {
+                0
+            },
             evidence: Vec::new(),
             advice: String::new(),
         }
@@ -1750,8 +1776,10 @@ mod tests {
 
     #[test]
     fn url_path_encode_handles_chinese_tag() {
-        assert_eq!(url_path_encode("自用-26.11.16"),
-                   "%E8%87%AA%E7%94%A8-26.11.16");
+        assert_eq!(
+            url_path_encode("自用-26.11.16"),
+            "%E8%87%AA%E7%94%A8-26.11.16"
+        );
         assert_eq!(url_path_encode("MT5700-26.11.16"), "MT5700-26.11.16");
         // unreserved 字符保持不变
         assert_eq!(url_path_encode("aZ09-._~"), "aZ09-._~");
