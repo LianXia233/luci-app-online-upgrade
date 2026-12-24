@@ -2,6 +2,12 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.7.4] - 2026-12-25
+
+### Fixed
+- **插件自更新本地包强制重装**：`apk add` 增加 `--force-reinstall`（兼容 apk 2.x / 3.x），`opkg install` 增加 `--force-reinstall`。避免包管理器数据库与本地文件状态不一致（或重复自更新同一版本）时因“已安装相同版本”静默跳过安装（返回 0 但未替换文件），导致插件版本复核误报失败。实机已用 Airpi AP3000M（apk-tools 3.0.5，GitHub REST API 匿名配额 403 环境下）验证通过。
+
+
 ## [2.7.3] - 2026-12-25
 
 ### Added

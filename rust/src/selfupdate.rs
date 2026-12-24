@@ -1445,12 +1445,17 @@ fn looks_like_package(path: &str, _file: &str) -> bool {
     }
 }
 
-fn install_package(path: &str, manager: &str) -> Result<String, String> {
-    let args: Vec<&str> = if manager == "apk" {
-        vec!["add", "--allow-untrusted", path]
+fn install_args<'a>(manager: &str, path: &'a str) -> Vec<&'a str> {
+    if manager == "apk" {
+        // --force-reinstall 兼容 apk 2.x / 3.x，避免数据库版本号一致时静默跳过（返回 0 但未写入文件）。
+        vec!["add", "--allow-untrusted", "--force-reinstall", path]
     } else {
-        vec!["install", path]
-    };
+        vec!["install", "--force-reinstall", path]
+    }
+}
+
+fn install_package(path: &str, manager: &str) -> Result<String, String> {
+    let args = install_args(manager, path);
     // 包管理器数据库锁竞争最多等待重试 3 次；非锁类错误立即返回。
     let mut last_err = String::new();
     for attempt in 0..4 {
@@ -1946,6 +1951,18 @@ fn cfg_for_download() -> Cfg {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn install_args_force_reinstall_local_package() {
+        assert_eq!(
+            install_args("apk", "/tmp/a.apk"),
+            vec!["add", "--allow-untrusted", "--force-reinstall", "/tmp/a.apk"]
+        );
+        assert_eq!(
+            install_args("opkg", "/tmp/a.ipk"),
+            vec!["install", "--force-reinstall", "/tmp/a.ipk"]
+        );
+    }
+
     #[test]
     fn web_fallback_tag_and_asset_parsers() {
         assert_eq!(
