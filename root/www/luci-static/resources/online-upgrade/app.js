@@ -506,7 +506,7 @@
 
 	// 同版本不构成「有更新」：既不能出现「有新版本」引导，也不能把普通升级摆成主操作，
 	// 只保留显式点击的强制升级（同版本重装）。
-	var FORCE_LABEL_SAME = '同版本重装（强制升级）';
+	var FORCE_LABEL_SAME = '同版本重装';
 
 	function sameVersionChecked() {
 		return !!(lastCheck && lastCheck.version && lastCheck.version.relation === 'same');
@@ -820,7 +820,7 @@
 			// 同版本：不出现「有新版本 / 发现更新」引导，也不把普通升级按钮当成主操作，
 			// 只保留显式点击的强制升级（同版本重装）。详细依据放在证据面板，
 			// 这里只给下一步动作，避免同一句话重复两遍。
-			msg = '无需升级：当前固件与 Release 同版本。如需同版本重装，请点击「强制升级」。';
+			msg = '无需升级：当前固件与 Release 同版本。如需同版本重装，请点击「同版本重装」。';
 			if (ver.state === 'suspect') msg += ' 本地版本依据较弱，仅供参考。';
 			lvl = 'ok';
 			if (badge) {
@@ -2610,10 +2610,14 @@
 	/* ---------------- 插件自身版本与更新 ---------------- */
 
 	var pluginStatusTimer = null;
+	var pluginBackendWaitTimer = null;
+	var pluginAutoReloadTimer = null;
 	var pluginBaseline = { pid: null, ts: 0 };
 	var pluginFresh = false;
 	var pluginTicks = 0;
 	var lastPluginCheck = null;
+	var pluginAutoReloadArmed = false;   // only true for an update initiated in this page session
+	var pluginUpdateInFlight = false;
 
 	function pluginBadge(text, cls) {
 		var b = $('plugin-badge');
@@ -2644,47 +2648,181 @@
 		return v.charAt(0) === 'v' ? v : 'v' + v;
 	}
 
-	// 当前页面模板写入的静态资源版本戳（style.css?v=）。
-	// 自更新安装后新的版本文件会变化，可据此判断页面是否仍在用旧资源。
+	// 当前页面模板写入的 LuCI 资源缓存戳（data-asset-stamp / style.css?v=）。
 	function assetVersion() {
-		var link = document.querySelector('link[href*="online-upgrade/style.css?v="]') ||
-			document.querySelector('script[src*="online-upgrade/app.js?v="]');
+		var box = document.querySelector('.ou-container[data-asset-stamp]');
+		var v = box ? box.getAttribute('data-asset-stamp') : '';
+		if (v) return v;
+		var link = document.querySelector('link[href*="style.css?v="]') ||
+			document.querySelector('script[src*="app.js?v="]');
 		var url = link ? (link.href || link.src || '') : '';
 		var m = url.match(/[?&]v=([^&]+)/);
 		return m ? decodeURIComponent(m[1]) : '';
 	}
 
+	function clearPluginReloadTimers() {
+		if (pluginBackendWaitTimer) { clearInterval(pluginBackendWaitTimer); pluginBackendWaitTimer = null; }
+		if (pluginAutoReloadTimer) { clearTimeout(pluginAutoReloadTimer); pluginAutoReloadTimer = null; }
+	}
+
+	// 带防缓存查询参数的硬刷新：绕过浏览器/代理对 LuCI HTML 与模板的缓存，
+	// 同时让 uhttpd 重新按新资源戳输出 style.css / icons.js / app.js。
+	function hardRefreshPage() {
+		var ts = String(Date.now());
+		try {
+			var url = new URL(window.location.href);
+			url.searchParams.set('_ou_v', ts);
+			url.searchParams.set('_ou_t', ts);
+			window.location.replace(url.toString());
+		} catch (e) {
+			var href = window.location.href.split('#')[0];
+			href += (href.indexOf('?') >= 0 ? '&' : '?') + '_ou_t=' + ts;
+			window.location.replace(href);
+		}
+	}
+
+	function updateCacheStampRow(backendStamp) {
+		var el = $('plugin-cache-stamp');
+		if (!el) return;
+		var pv = assetVersion();
+		var bv = backendStamp || '';
+		el.textContent = bv || pv || '—';
+		el.title = '后端安装资源戳: ' + (bv || '未知') + '\n当前页面加载的资源戳: ' + (pv || '未知') +
+			(pv && bv && pv !== bv ? '\n（不一致：磁盘文件已更新，页面仍是旧资源）' : '（一致）');
+	}
+
+	function setCacheBanner(on, backendStamp) {
+		var b = $('ou-cache-banner');
+		if (!b) return;
+		showBtn('ou-cache-banner', !!on);
+		if (on) {
+			var txt = $('ou-cache-banner-text');
+			if (txt) txt.textContent = '检测到插件文件已更新（当前页面缓存戳与新版不一致），加载新版界面后即可使用最新功能。';
+		}
+	}
+
+	function checkAssetFreshness(info) {
+		if (!info) return;
+		var cv = info.cache_version || '';
+		updateCacheStampRow(cv);
+		var pv = assetVersion();
+		if (pv && cv && pv !== cv && !pluginUpdateInFlight) {
+			setCacheBanner(true, cv);
+		} else if (!cv || !pv || pv === cv) {
+			setCacheBanner(false);
+		}
+	}
+
+	function renderAutoReloadCountdown(backendStamp, secs) {
+		clearTimeout(pluginAutoReloadTimer);
+		pluginAutoReloadTimer = null;
+		if (secs <= 0) {
+			hardRefreshPage();
+			return;
+		}
+		pluginHint('插件已更新，后台服务已就绪。当前页面仍是旧资源（缓存戳不一致），' + secs + ' 秒后自动加载新版界面。', 'ok');
+		var hintEl = $('plugin-hint');
+		if (hintEl) {
+			var a = document.createElement('a');
+			a.id = 'plugin-autoreload-cancel';
+			a.href = '#';
+			a.textContent = ' 取消自动刷新';
+			a.style.marginLeft = '8px';
+			a.style.fontWeight = '600';
+			a.style.textDecoration = 'underline';
+			a.addEventListener('click', function (ev) {
+				ev.preventDefault();
+				clearPluginReloadTimers();
+				pluginHint('已取消自动刷新；需要切换新版界面时请手动点击「立即加载新版」。', 'warn');
+			});
+			hintEl.appendChild(a);
+		}
+		pluginAutoReloadTimer = setTimeout(function () {
+			renderAutoReloadCountdown(backendStamp, secs - 1);
+		}, 1000);
+	}
+
 	function refreshPluginAfterUpdate(result, ts) {
 		var r = result || {};
+		clearPluginReloadTimers();
 		setPluginProgress(100, true);
-		pluginBadge('已更新', 'ok');
-		pluginHint(r.message || '插件已更新完成，刷新页面即可加载新界面；无需重启路由器', 'ok');
-		setText('plugin-current', pluginVersionText(r.installed_version || r.to || ''));
 		setText('plugin-latest', r.to ? 'v' + r.to : '—');
 		setText('plugin-checked', fmtTime(ts));
 		showBtn('btn-plugin-update', false);
-		showBtn('btn-plugin-reload', true);
+		showBtn('btn-plugin-reload', false);
 		lastPluginCheck = null;
 
-		// 重新读取安装后的本地版本；同时对比模板资源版本与后端版本戳。
-		// 若不一致，明确提示刷新页面，避免仍显示更新前的旧界面状态。
-		ubus('plugin_info').then(function (info) {
-			if (info && info.local) {
-				setText('plugin-current', pluginVersionText(info.local.display));
-			}
-			if (info) {
-				setText('plugin-env', (info.manager || '未检测到包管理器') + ' · ' +
-					(info.pkg_arch || info.arch || '未知架构'));
-			}
-			var pageVer = assetVersion();
-			var installedVer = info && info.cache_version;
-			if (pageVer && installedVer && pageVer !== installedVer) {
-				pluginHint('插件已更新到 ' + pluginVersionText(installedVer || r.to) +
-					'；当前页面资源仍是 v' + pageVer +
-					'，请刷新页面后新界面才会生效。', 'warn');
-			}
-		}).catch(function () { /* 版本读取失败不影响“已更新”终态 */ });
+		if (!pluginAutoReloadArmed) {
+			// 非本次会话发起的旧 done 状态：绝不自动重载，仅提示状态与缓存戳。
+			pluginBadge('已更新', 'ok');
+			setText('plugin-current', pluginVersionText(r.installed_version || r.to || ''));
+			pluginHint(r.message || '插件已更新完成。', 'ok');
+			ubus('plugin_info').then(function (info) {
+				if (info) {
+					setText('plugin-current', pluginVersionText(info.local && info.local.display || ''));
+					checkAssetFreshness(info);
+					if (assetVersion() && info.cache_version && assetVersion() !== info.cache_version) {
+						showBtn('btn-plugin-reload', true);
+						pluginHint('插件已更新到 ' + pluginVersionText(info.local && info.local.display) +
+							'，但当前页面仍是更新前加载的资源；点击「立即加载新版」即可切换。', 'warn');
+					}
+				}
+			}).catch(function () {});
+			refreshTasks();
+			return;
+		}
 
+		// 本次会话主动发起的自更新：postinst 会 reload rpcd 与 uhttpd 并清理 LuCI 缓存，
+		// 先等待后台 RPC 恢复可达，再按“页面缓存戳 vs 磁盘资源戳”决定是否倒计时刷新。
+		pluginAutoReloadArmed = false;
+		pluginBadge('已安装 · 恢复服务中', 'update');
+		pluginHint('安装完成，正在等待后台服务重载并刷新 LuCI 缓存（通常 2~5 秒）...', '');
+		var waited = 0;
+		function probeReady() {
+			waited += 1;
+			ubus('plugin_info').then(function (info) {
+				if (!info || !info.cache_version) {
+					if (waited < 40) return;
+				}
+				clearInterval(pluginBackendWaitTimer);
+				pluginBackendWaitTimer = null;
+				pluginUpdateInFlight = false;
+				if (!info) {
+					pluginBadge('已更新', 'ok');
+					pluginHint('插件包已写入，可点击「立即加载新版」加载最新界面。', 'warn');
+					showBtn('btn-plugin-reload', true);
+					refreshTasks();
+					return;
+				}
+				pluginBadge('已更新', 'ok');
+				setText('plugin-current', pluginVersionText(info.local && info.local.display || r.installed_version || r.to));
+				setText('plugin-env', (info.manager || '') + ' · ' + (info.pkg_arch || info.arch || ''));
+				setCacheBanner(false);
+				updateCacheStampRow(info.cache_version);
+				var pv = assetVersion(), cv = info.cache_version || '';
+				if (pv && cv && pv !== cv) {
+					showBtn('btn-plugin-reload', true);
+					renderAutoReloadCountdown(cv, 6);
+				} else {
+					pluginHint('插件已更新到 ' + pluginVersionText(info.local && info.local.display || r.to) +
+						'，且当前页面资源缓存戳与磁盘一致，无需刷新。', 'ok');
+					showBtn('btn-plugin-reload', false);
+				}
+				refreshTasks();
+			}).catch(function () {
+				// rpcd / uhttpd reload 期间短暂连接失败属于预期，继续有限重试
+				if (waited >= 40) {
+					clearInterval(pluginBackendWaitTimer);
+					pluginBackendWaitTimer = null;
+					pluginUpdateInFlight = false;
+					pluginBadge('已安装 · 待刷新', 'warn');
+					pluginHint('安装包已写入，后台服务仍在恢复。稍后点击「立即加载新版」即可加载新界面。', 'warn');
+					showBtn('btn-plugin-reload', true);
+				}
+			});
+		}
+		pluginBackendWaitTimer = setInterval(probeReady, 1500);
+		probeReady();
 		refreshTasks();
 	}
 
@@ -2734,6 +2872,7 @@
 				'<span class="ou-plugin-asset-sub">固定读取稳定 Release，按 ' + esc(info.manager || '包管理器') +
 				' 与本机 ' + esc(info.pkg_arch || '架构') + ' 选择安装包。</span>';
 		}
+		checkAssetFreshness(info);
 		if (!info.supported) {
 			pluginBadge('环境不支持', 'err');
 			pluginHint(info.reason || '当前环境无法自动更新插件', 'err');
@@ -2795,11 +2934,12 @@
 	}
 
 	function renderPluginStatus(st) {
-		if (!st || st.state === 'idle') return false;
+		if (!st || st.state === 'idle') { showBtn('btn-plugin-update', false); showBtn('btn-plugin-reload', false); return false; }
 		var state = st.state;
 		var active = state === 'checking' || state === 'updating' ||
 			state === 'downloading' || state === 'paused' || state === 'verifying' || state === 'installing';
 
+		pluginUpdateInFlight = (state === 'updating' || state === 'downloading' || state === 'verifying' || state === 'installing');
 		if (active) {
 			setPluginProgress(st.pct || 0, true);
 			var label = state === 'checking' ? '检查中' :
@@ -2887,6 +3027,9 @@
 	}
 
 	function runPluginCheck() {
+		clearPluginReloadTimers();
+		pluginAutoReloadArmed = false;
+		setCacheBanner(false);
 		setBusy('btn-plugin-check', true, '检查中...');
 		setBusy('btn-plugin-update', true, '更新插件');
 		showBtn('btn-plugin-update', false);
@@ -2924,11 +3067,15 @@
 			tone: 'primary',
 			eyebrow: '插件更新',
 			title: '更新插件到 v' + to,
-			message: '当前版本：' + from + '\n更新只替换插件本身，不会重启路由器；完成后刷新页面即可。',
+			message: '当前版本：' + from + '\n更新只替换插件本身，不会重启路由器；完成后自动检查 LuCI 资源缓存戳并加载新版界面（可随时取消）。',
 			detail: r.asset.name + '\nSHA256: ' + (r.asset.sha256 || '').substring(0, 16) + '...',
 			confirmText: '开始更新'
 		}).then(function (ok) {
 			if (!ok) return;
+			clearPluginReloadTimers();
+			pluginAutoReloadArmed = true;
+			pluginUpdateInFlight = true;
+			setCacheBanner(false);
 			setBusy('btn-plugin-check', true, '检查插件更新');
 			setBusy('btn-plugin-update', true, '启动中...');
 			showBtn('btn-plugin-update', false);
@@ -3449,10 +3596,12 @@
 		$('btn-pause-download').addEventListener('click', function () { taskCommand('pause_download', '暂停'); });
 		$('btn-resume-download').addEventListener('click', function () { taskCommand('resume_download', '继续'); });
 		$('btn-cancel-download').addEventListener('click', function () { taskCommand('cancel_download', '停止'); });
-		$('btn-reload').addEventListener('click', function () { location.reload(); });
+		$('btn-reload').addEventListener('click', function () { hardRefreshPage(); });
 		$('btn-plugin-check').addEventListener('click', runPluginCheck);
 		$('btn-plugin-update').addEventListener('click', runPluginUpdate);
-		$('btn-plugin-reload').addEventListener('click', function () { location.reload(); });
+		$('btn-plugin-reload').addEventListener('click', function () { clearPluginReloadTimers(); hardRefreshPage(); });
+		$('btn-cache-reload') && $('btn-cache-reload').addEventListener('click', function () { clearPluginReloadTimers(); hardRefreshPage(); });
+		$('btn-cache-dismiss') && $('btn-cache-dismiss').addEventListener('click', function () { setCacheBanner(false); });
 		$('evidence-toggle').addEventListener('click', function () {
 			setEvidenceExpanded(!$('check-evidence').classList.contains('is-open'));
 		});
@@ -3479,6 +3628,10 @@
 		// 模块数据按需加载：打开对应抽屉时才读取，避免首屏叠加无关请求。
 		ubus('get_plugin_status').then(function (st) {
 			if (renderPluginStatus(st)) startPluginPoll();
+		}).catch(function () {});
+		// 纯本地资源戳对比：若通过 SSH 或外部包管理器升级了插件，提示加载新版界面（不自动刷新）
+		ubus('plugin_info').then(function (info) {
+			if (info && !pluginUpdateInFlight) checkAssetFreshness(info);
 		}).catch(function () {});
 		ubus('get_sysinfo').then(renderSysinfo).catch(function () { setText('cur-ver', '读取失败'); });
 		ubus('get_config').then(function (r) {

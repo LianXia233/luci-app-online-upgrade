@@ -39,17 +39,17 @@ jobs:
           pkg_rel=$(sed -n 's/^PKG_RELEASE:=//p' Makefile)
           cargo_ver=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml)
           tpl="root/usr/share/ucode/luci/template/online-upgrade/main.ut"
-          js_ver=$(grep -o 'app\.js?v=[0-9A-Za-z._-]*' "$tpl" | head -1 | sed 's/.*v=/v/')
-          css_ver=$(grep -o 'style.css?v=[0-9A-Za-z._-]*' "$tpl" | head -1 | sed 's/.*v=/v/')
-          icons_ver=$(grep -o 'icons.js?v=[0-9A-Za-z._-]*' "$tpl" | head -1 | sed 's/.*v=/v/')
-          echo "PKG_VERSION=$pkg_ver PKG_RELEASE=$pkg_rel Cargo=$cargo_ver app.js=$js_ver style.css=$css_ver"
+          count_dyn=$(grep -o '?v={{ ou_asset_stamp }}' "$tpl" | wc -l | tr -d ' ')
+          data_ver=$(sed -n 's/.*data-pkg-version="\([^"]*\)".*/\1/p' "$tpl" | head -1)
+          fallback_ver=$(sed -n "s/^let ou_ver_fallback = '\\([^']*\\)';/\\1/p" "$tpl" | head -1)
+          echo "PKG_VERSION=$pkg_ver PKG_RELEASE=$pkg_rel Cargo=$cargo_ver dynamic_stamp_refs=$count_dyn data-pkg-version=$data_ver fallback=$fallback_ver"
           fail=0
           [ -n "$pkg_ver" ] || { echo "PKG_VERSION 为空" >&2; fail=1; }
           case "$pkg_rel" in ''|*[!0-9]*) echo "PKG_RELEASE 非法或为空: '$pkg_rel'" >&2; fail=1 ;; esac
           [ "$pkg_ver" = "$cargo_ver" ] || { echo "rust/Cargo.toml 版本与 PKG_VERSION 不一致" >&2; fail=1; }
-          [ "v$pkg_ver" = "$js_ver" ] || { echo "main.ut 中 app.js?v= 与 PKG_VERSION 不一致" >&2; fail=1; }
-          [ "v$pkg_ver" = "$css_ver" ] || { echo "main.ut 中 style.css?v= 与 PKG_VERSION 不一致" >&2; fail=1; }
-          [ "v$pkg_ver" = "$icons_ver" ] || { echo "main.ut 中 icons.js?v= 与 PKG_VERSION 不一致" >&2; fail=1; }
+          [ "$count_dyn" = "3" ] || { echo "main.ut 中 style/icons/app 三处 ?v={{ ou_asset_stamp }} 引用必须齐全，当前 $count_dyn" >&2; fail=1; }
+          [ "$data_ver" = "$pkg_ver" ] || { echo "main.ut data-pkg-version 与 PKG_VERSION 不一致" >&2; fail=1; }
+          [ "$fallback_ver" = "$pkg_ver-r$pkg_rel" ] || { echo "main.ut ou_ver_fallback 应为 $pkg_ver-r$pkg_rel，当前 '$fallback_ver'" >&2; fail=1; }
           [ "$fail" -eq 0 ] || exit 1
           echo "version=$pkg_ver" >> "$GITHUB_OUTPUT"
           echo "pkg_release=$pkg_rel" >> "$GITHUB_OUTPUT"
@@ -228,6 +228,7 @@ jobs:
 
   # ---------- 3. 发布 ----------
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # verify 作业提供版本号，package 作业提供 .apk 文件；
     # 标签与 Release 标题均来自 PKG_VERSION，绝不使用 run_number。

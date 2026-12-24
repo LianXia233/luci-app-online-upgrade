@@ -441,13 +441,10 @@ pub fn info() -> Value {
     let manager = detect_manager().unwrap_or("");
     let device = DeviceProfile::current();
     let supported = !manager.is_empty() && local.version.is_some();
-    // 资源缓存戳与模板中的 style.css?v= / app.js?v= 使用同一个
-    // PKG_VERSION；自更新安装后版本文件变化，前端可据此判断
-    // 当前页面是否仍是旧资源。
-    let cache_version = local
-        .version
-        .map(|v| v.to_string())
-        .unwrap_or_else(|| local.display.clone());
+    // LuCI 资源缓存戳 = version 文件内容 + 5 个关键资源文件的 size/mtime 指纹，
+    // 与 main.ut 模板中 ?v={{ ou_asset_stamp }} 使用完全相同的算术规则。
+    // 同版本号重打包或仅修改 CSS/JS 也会得到新戳，前端据此识别旧缓存页面。
+    let cache_version = asset_cache_stamp();
     let reason = if manager.is_empty() {
         "本机未检测到 apk 或 opkg，无法自动安装插件更新".to_string()
     } else if local.version.is_none() {
@@ -1326,14 +1323,41 @@ fn install_package(path: &str, manager: &str) -> Result<String, String> {
     } else {
         vec!["install", path]
     };
-    let (status, text) = run_cmd_timeout(manager, &args, CMD_TIMEOUT_INSTALL)?;
-
-    if status.success() {
-        return Ok(text);
+    // 包管理器数据库锁竞争最多等待重试 3 次；非锁类错误立即返回。
+    let mut last_err = String::new();
+    for attempt in 0..4 {
+        let outcome = run_cmd_timeout(manager, &args, CMD_TIMEOUT_INSTALL);
+        let (status, text) = match outcome {
+            Ok(v) => v,
+            Err(e) => {
+                if attempt < 3 && is_pkg_lock_error(&e.to_ascii_lowercase()) {
+                    last_err = e;
+                    logline!("[plugin] 包管理器暂忙，5 秒后重试（{}/3）...", attempt + 1);
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    continue;
+                }
+                return Err(e);
+            }
+        };
+        if status.success() {
+            return Ok(text);
+        }
+        let lower = text.to_ascii_lowercase();
+        if attempt < 3 && is_pkg_lock_error(&lower) {
+            last_err = text;
+            logline!("[plugin] {} 数据库锁被占用，5 秒后重试（{}/3）...", manager, attempt + 1);
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            continue;
+        }
+        return finish_install_error(status.code().unwrap_or(-1), manager, &text);
     }
+    Err(format!("包管理器持续被占用，重试后仍失败: {last_err}"))
+}
+
+fn finish_install_error(code: i32, manager: &str, text: &str) -> Result<String, String> {
     let lower = text.to_ascii_lowercase();
     if lower.contains("already installed") || lower.contains("is already installed") {
-        return Ok(text);
+        return Ok(text.to_string());
     }
     let tail: String = text
         .lines()
@@ -1345,17 +1369,103 @@ fn install_package(path: &str, manager: &str) -> Result<String, String> {
         .collect::<Vec<_>>()
         .join(" | ");
     Err(format!(
-        "{manager} 安装失败（退出码 {}）: {}",
-        status.code().unwrap_or(-1),
+        "{manager} 安装失败（退出码 {code}）: {}",
         if tail.is_empty() { "无输出" } else { &tail }
     ))
+}
+
+const CACHE_STAMP_FILES: [&str; 5] = [
+    VERSION_FILE,
+    "/www/luci-static/resources/online-upgrade/style.css",
+    "/www/luci-static/resources/online-upgrade/app.js",
+    "/www/luci-static/resources/online-upgrade/icons.js",
+    "/usr/share/ucode/luci/template/online-upgrade/main.ut",
+];
+
+fn stamp_mod32(n: u64) -> u64 {
+    n % 4_294_967_296
+}
+
+fn stamp_mix32(mut h: u64, mut v: u64) -> u64 {
+    v = stamp_mod32(v);
+    for _ in 0..4 {
+        let b = v % 256;
+        h = stamp_mod32(h * 33 + b);
+        v /= 256;
+    }
+    h
+}
+
+fn compute_cache_stamp(ver: &str, meta: &[(u64, u64); 5]) -> String {
+    let mut h: u64 = 2_166_136_261;
+    h = stamp_mix32(h, ver.chars().count() as u64);
+    for &(size, mtime) in meta {
+        h = stamp_mix32(h, size);
+        h = stamp_mix32(h, mtime);
+    }
+    let mut hex8 = String::with_capacity(8);
+    let mut div: u64 = 268_435_456;
+    for _ in 0..8 {
+        let d = h / div;
+        hex8.push_str(&format!("{:x}", d));
+        h -= d * div;
+        div /= 16;
+    }
+    format!("{ver}-{hex8}")
+}
+
+fn read_file_size_mtime(path: &str) -> (u64, u64) {
+    match fs::metadata(path) {
+        Ok(m) => {
+            let size = m.len();
+            let mtime = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            (size, mtime)
+        }
+        Err(_) => (0, 0),
+    }
+}
+
+/// 计算 LuCI 资源缓存戳：与 main.ut 顶部 ucode 块输出严格一致。
+pub fn asset_cache_stamp() -> String {
+    let ver = fs::read_to_string(VERSION_FILE)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let ver = if ver.is_empty() { concat!(env!("CARGO_PKG_VERSION"), "-r1").to_string() } else { ver };
+    let mut meta = [(0u64, 0u64); 5];
+    for (i, p) in CACHE_STAMP_FILES.iter().enumerate() {
+        meta[i] = read_file_size_mtime(p);
+    }
+    compute_cache_stamp(&ver, &meta)
+}
+
+/// 判断包管理器失败是否由数据库/文件锁竞争引起（可安全等待后重试）。
+fn is_pkg_lock_error(text_lower: &str) -> bool {
+    const LOCK_KEYS: [&str; 8] = [
+        "unable to lock",
+        "could not get lock",
+        "could not acquire",
+        "unable to acquire",
+        "database is locked",
+        "database locked",
+        "another process",
+        "resource temporarily unavailable",
+    ];
+    LOCK_KEYS.iter().any(|k| text_lower.contains(k))
+        || (text_lower.contains("lock") && text_lower.contains("busy"))
 }
 
 fn clear_luci_cache() {
     if let Ok(rd) = fs::read_dir("/tmp") {
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with("luci-indexcache") || name.starts_with("luci-modulecache") {
+            if name.starts_with("luci-indexcache")
+                    || name.starts_with("luci-modulecache")
+                    || name.starts_with("luci-templatecache") {
                 let path = entry.path();
                 if path.is_file() {
                     let _ = fs::remove_file(path);
@@ -1612,6 +1722,7 @@ pub async fn run_update() -> i32 {
         None,
     );
     let manager = manager_of(&plan.asset);
+    let stamp_before_install = asset_cache_stamp();
     match install_package(&tmp_pkg, manager) {
         Ok(out) => {
             if !out.trim().is_empty() {
@@ -1627,6 +1738,8 @@ pub async fn run_update() -> i32 {
     }
     let _ = fs::remove_file(&tmp_pkg);
     clear_luci_cache();
+    let after_stamp = asset_cache_stamp();
+    logline!("[plugin] LuCI 资源缓存戳: {stamp_before_install} -> {after_stamp}");
 
     // 用安装后的真实版本复核，避免把「命令返回 0」当成成功。
     let after = detect_local();
@@ -1656,15 +1769,7 @@ pub async fn run_update() -> i32 {
         ("manager".into(), Value::str(manager)),
         ("manifest_used".into(), Value::Bool(plan.manifest_used)),
         ("installed_version".into(), Value::str(&after.display)),
-        (
-            "cache_version".into(),
-            Value::str(
-                &after
-                    .version
-                    .map(|v| v.to_string())
-                    .unwrap_or_else(|| after.display.clone()),
-            ),
-        ),
+        ("cache_version".into(), Value::str(&after_stamp)),
         ("reload_required".into(), Value::Bool(true)),
         ("reboot_required".into(), Value::Bool(false)),
         (
@@ -1713,6 +1818,23 @@ fn cfg_for_download() -> Cfg {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn asset_cache_stamp_matches_ucode_vector() {
+        let meta: [(u64, u64); 5] = [(10, 1797425503), (104577, 1797425503), (117732, 1797425503), (40211, 1797425503), (60315, 1797425503)];
+        assert_eq!(compute_cache_stamp("2.7.2-r1", &meta), "2.7.2-r1-70382e20");
+        let empty: [(u64, u64); 5] = [(0, 0); 5];
+        assert_eq!(compute_cache_stamp("2.7.2-r1", &empty), "2.7.2-r1-bcd34c4d");
+    }
+
+    #[test]
+    fn pkg_lock_error_detection() {
+        assert!(is_pkg_lock_error("error: database is locked (5)"));
+        assert!(is_pkg_lock_error("unable to acquire database lock: another process is running"));
+        assert!(is_pkg_lock_error("lock file busy"));
+        assert!(!is_pkg_lock_error("error: package signature verification failed"));
+        assert!(!is_pkg_lock_error("not enough free space on /overlay"));
+    }
+
     use super::*;
 
     #[test]

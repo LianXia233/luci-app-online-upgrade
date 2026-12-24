@@ -1,9 +1,55 @@
+{%
+import * as fs from 'fs';
+
+/* LuCI asset cache stamp: version + size/mtime fingerprint of packaged assets.
+ * Uses exact double arithmetic so the Rust backend computes the identical string. */
+function ou_mod32(n) { return n - int(n / 4294967296) * 4294967296; };
+function ou_mix32(h, v) {
+	v = ou_mod32(int(v));
+	for (let i = 0; i < 4; i++) {
+		let b = v - int(v / 256) * 256;
+		h = ou_mod32(h * 33 + b);
+		v = int(v / 256);
+	}
+	return h;
+};
+
+let ou_ver_fallback = '2.7.2-r1';
+let ou_ver_raw = fs.readfile('/usr/share/online-upgrade/version');
+let ou_ver_txt = ou_ver_raw ? trim(ou_ver_raw) : '';
+if (!ou_ver_txt) ou_ver_txt = ou_ver_fallback;
+
+let ou_stamp_paths = [
+	'/usr/share/online-upgrade/version',
+	'/www/luci-static/resources/online-upgrade/style.css',
+	'/www/luci-static/resources/online-upgrade/app.js',
+	'/www/luci-static/resources/online-upgrade/icons.js',
+	'/usr/share/ucode/luci/template/online-upgrade/main.ut'
+];
+let ou_h = 2166136261;
+ou_h = ou_mix32(ou_h, length(ou_ver_txt));
+for (let ou_p in ou_stamp_paths) {
+	let ou_st = fs.stat(ou_p);
+	ou_h = ou_mix32(ou_h, ou_st ? int(ou_st.size) : 0);
+	ou_h = ou_mix32(ou_h, ou_st ? int(ou_st.mtime) : 0);
+}
+let ou_hexdiv = 268435456;
+let ou_hexstr = '';
+for (let ou_hi = 0; ou_hi < 8; ou_hi++) {
+	let ou_hd = int(ou_h / ou_hexdiv);
+	ou_hexstr = ou_hexstr + sprintf('%x', ou_hd);
+	ou_h = ou_h - ou_hd * ou_hexdiv;
+	ou_hexdiv = ou_hexdiv / 16;
+}
+let ou_asset_stamp = ou_ver_txt + '-' + ou_hexstr;
+-%}
 {% include('header') %}
 
 <!-- luci-app-online-upgrade v2 —— 现代纯白视觉风格 -->
-<link rel="stylesheet" href="{{ resource }}/online-upgrade/style.css?v=2.7.1">
+<link rel="stylesheet" href="{{ resource }}/online-upgrade/style.css?v={{ ou_asset_stamp }}">
 
-<div class="cbi-map ou-container">
+<div class="cbi-map ou-container" data-pkg-version="2.7.2" data-asset-stamp="{{ ou_asset_stamp }}">
+	<div class="ou-cache-banner" id="ou-cache-banner" style="display:none" role="status"><span class="ou-cache-banner-icon ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span><span class="ou-cache-banner-text" id="ou-cache-banner-text">插件文件已更新，当前页面仍在使用旧资源。</span><button type="button" class="btn ou-btn ou-btn-primary" id="btn-cache-reload"><span class="btn-label">加载新版界面</span></button><button type="button" class="btn ou-btn ou-btn-default" id="btn-cache-dismiss"><span class="btn-label">稍后</span></button></div>
 	<!-- 顶部主视觉横幅：定制矢量插画 -->
 	<div class="ou-hero-card" id="ou-hero-card">
 	<div class="ou-hero-content">
@@ -57,20 +103,20 @@
 					<p class="ou-head-sub">版本、适配与刷写</p>
 				</div>
 			</div>
-			<div class="ou-btn-row">
-				<button id="btn-check" class="btn ou-btn ou-btn-primary" type="button">
-					<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
-					<span class="btn-label">检查更新</span>
-				</button>
-				<button id="btn-upgrade" class="btn ou-btn ou-btn-success ou-btn-sparkle is-hidden" type="button" style="display:none">
-					<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy2" aria-hidden="true"></span>
-					<span class="btn-label">升级</span>
-				</button>
-				<button id="btn-force" class="btn ou-btn ou-btn-danger is-hidden" type="button" title="即使已是最新版本也重新下载刷写" style="display:none">
-					<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy3" aria-hidden="true"></span>
-					<span class="btn-label">强制</span>
-				</button>
-			</div>
+		</div>
+		<div class="ou-card-actionbar ou-status-actionbar">
+			<button id="btn-check" class="btn ou-btn ou-btn-primary" type="button">
+				<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
+				<span class="btn-label">检查更新</span>
+			</button>
+			<button id="btn-upgrade" class="btn ou-btn ou-btn-success ou-btn-sparkle is-hidden" type="button" style="display:none">
+				<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy2" aria-hidden="true"></span>
+				<span class="btn-label">升级</span>
+			</button>
+			<button id="btn-force" class="btn ou-btn ou-btn-danger is-hidden" type="button" title="即使已是最新版本也重新下载刷写" style="display:none">
+				<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy3" aria-hidden="true"></span>
+				<span class="btn-label">强制</span>
+			</button>
 		</div>
 
 		<!-- 三项统计指标卡片 -->
@@ -721,6 +767,10 @@
 								<span class="ou-plugin-key">最近检查</span>
 								<span class="ou-plugin-val" id="plugin-checked">—</span>
 							</div>
+							<div class="ou-plugin-row">
+								<span class="ou-plugin-key">LuCI 资源缓存戳</span>
+								<span class="ou-plugin-val ou-cache-mono" id="plugin-cache-stamp" title="由安装包版本与资源文件指纹生成">—</span>
+							</div>
 						</div>
 
 						<div class="ou-plugin-detail">
@@ -751,12 +801,12 @@
 			<div class="ou-drawer-footbar"><div class="ou-footbar-left"><span class="ou-footbar-note">仅更新插件自身 · 不影响系统固件</span></div><div class="ou-footbar-actions"><button id="btn-plugin-check" class="btn ou-btn ou-btn-default" type="button">
 								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
 								<span class="btn-label">检查插件更新</span>
-							</button><button id="btn-plugin-update" class="btn ou-btn ou-btn-success is-hidden" type="button" disabled>
+							</button><button id="btn-plugin-update" class="btn ou-btn ou-btn-primary is-hidden" type="button" disabled>
 								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy12" aria-hidden="true"></span>
 								<span class="btn-label">更新插件</span>
 							</button><button id="btn-plugin-reload" class="btn ou-btn ou-btn-primary is-hidden" type="button">
 								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
-								<span class="btn-label">刷新页面</span>
+								<span class="btn-label">立即加载新版</span>
 							</button><button type="button" class="btn ou-btn ou-btn-default" data-ou-drawer-close="plugin" title="关闭面板"><span class="ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span><span class="btn-label">关闭</span></button></div></div>
 
 		</section>
@@ -814,7 +864,7 @@
 </div>
 
 <script>window.__OU_SESSION__ = '{{ ctx.authsession || "" }}';</script>
-<script src="{{ resource }}/online-upgrade/icons.js?v=2.7.1"></script>
-<script src="{{ resource }}/online-upgrade/app.js?v=2.7.1"></script>
+<script src="{{ resource }}/online-upgrade/icons.js?v={{ ou_asset_stamp }}"></script>
+<script src="{{ resource }}/online-upgrade/app.js?v={{ ou_asset_stamp }}"></script>
 
 {% include('footer') %}

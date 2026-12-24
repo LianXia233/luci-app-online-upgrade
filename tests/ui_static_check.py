@@ -39,11 +39,15 @@ def main() -> None:
         fail("app.js contains literal <svg> markup; use OUIcons.svg()/slotHtml()")
 
     for asset in ("icons.js", "app.js", "style.css"):
-        matches = re.findall(rf"{re.escape(asset)}\?v=([0-9A-Za-z._-]+)", tpl)
-        if not matches or any(v != version for v in matches):
-            fail(f"{asset}?v= versions {matches} do not match PKG_VERSION {version}")
+        needle = asset + "?v={{ ou_asset_stamp }}"
+        if tpl.count(needle) != 1:
+            fail(f"{needle} must appear exactly once in main.ut (dynamic LuCI cache stamp)")
     if tpl.index("icons.js?v=") > tpl.index("app.js?v="):
         fail("icons.js must be loaded before app.js")
+    if f'data-pkg-version="{version}"' not in tpl:
+        fail("main.ut data-pkg-version does not match PKG_VERSION")
+    if "let ou_ver_fallback = '2.7.2-r1';" not in tpl:
+        fail("main.ut ou_ver_fallback must match PKG_VERSION-PKG_RELEASE")
 
     for asset in ("icons.js", "app.js", "style.css"):
         if asset not in makefile:
@@ -62,7 +66,7 @@ def main() -> None:
         "btn-start-download", "btn-pause-download", "btn-resume-download", "btn-cancel-download",
         "task-live-ring", "task-live-name", "task-live-state", "task-live-segments",
         "task-live-metrics", "task-live-speed", "task-speed-spark", "task-list", "btn-task-more",
-        "card-log", "log-view", "manual-backup-file", "btn-toggle-log", "reboot-graphic-mount", "ou-dialog",
+        "card-log", "log-view", "manual-backup-file", "btn-toggle-log", "plugin-cache-stamp", "ou-cache-banner", "btn-cache-reload", "btn-cache-dismiss", "reboot-graphic-mount", "ou-dialog",
     ]
     missing = [i for i in required_ids if i not in ids]
     if missing:

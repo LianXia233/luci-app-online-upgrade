@@ -7,7 +7,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-online-upgrade
-PKG_VERSION:=2.7.1
+PKG_VERSION:=2.7.2
 PKG_RELEASE:=1
 
 PKG_MAINTAINER:=gooyjq <gooyjq@users.noreply.github.com>
@@ -105,7 +105,19 @@ define Package/luci-app-online-upgrade/postinst
 [ -n "$${IPKG_INSTROOT}" ] || {
 	# ucode 版 LuCI（26.x）：不再提供 /lib/functions/luci.sh 和 luci-reload，
 	# 菜单/模板或前端资源变更后让调度器与模块缓存失效即可。
-	rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache*
+	rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache* /tmp/luci-templatecache*
+
+	# uhttpd 工作进程持有 ucode 编译后的模板缓存；重载它才能确保新的
+	# main.ut（含新 ?v= 资源缓存戳）立即生效，而不是继续输出旧模板。
+	# reload 在 procd 无 reload_service 时会回退 restart，失败有 running 兜底。
+	if [ -x /etc/init.d/uhttpd ] && /etc/init.d/uhttpd running >/dev/null 2>&1; then
+		/etc/init.d/uhttpd reload >>/tmp/online-upgrade-postinst.log 2>&1 || true
+		sleep 1
+		if ! /etc/init.d/uhttpd running >/dev/null 2>&1; then
+			/etc/init.d/uhttpd start >>/tmp/online-upgrade-postinst.log 2>&1 || true
+			sleep 1
+		fi
+	fi
 
 	# rpcd 在启动时扫描 /usr/share/rpcd/ucode/ 并缓存 ACL 白名单，
 	# 升级安装后需重载才能让新增 RPC 生效（否则报 Access denied -32002）。
