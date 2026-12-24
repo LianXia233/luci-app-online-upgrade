@@ -1,7 +1,7 @@
 {% include('header') %}
 
 <!-- luci-app-online-upgrade v2 —— 现代纯白视觉风格 -->
-<link rel="stylesheet" href="{{ resource }}/online-upgrade/style.css?v=2.7.0">
+<link rel="stylesheet" href="{{ resource }}/online-upgrade/style.css?v=2.7.1">
 
 <div class="cbi-map ou-container">
 	<!-- 顶部主视觉横幅：定制矢量插画 -->
@@ -222,12 +222,14 @@
 					<div class="ou-icon-badge blue"><span class="ou-icon-slot" data-ou-icon="download"></span></div>
 					<div><div class="ou-head-title-row"><h3>下载任务</h3><span class="ou-count-badge" id="task-count-badge">0</span></div><p class="ou-head-sub" id="task-summary-line">断点自动保留 · 停止后可续传</p></div>
 				</div>
-				<div class="ou-task-controls" role="group" aria-label="下载控制">
-					<button type="button" class="btn ou-btn ou-btn-primary ou-btn-sm" id="btn-start-download" title="下载并校验固件，不执行刷写"><span class="ou-icon-slot" data-ou-icon="download"></span><span class="btn-label">下载固件</span></button>
-					<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-pause-download" title="暂停并断开连接，保留已下分块"><span class="ou-icon-slot" data-ou-icon="pause"></span><span class="btn-label">暂停</span></button>
-					<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-resume-download" title="从已保存断点继续下载"><span class="ou-icon-slot" data-ou-icon="play"></span><span class="btn-label">继续</span></button>
-					<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm ou-btn-stop" id="btn-cancel-download" title="停止当前任务并保留断点，稍后可在本线路续传"><span class="ou-icon-slot" data-ou-icon="stop"></span><span class="btn-label">停止</span></button>
-				</div>
+
+			</div>
+
+						<div class="ou-task-controls" role="group" aria-label="下载控制">
+			<button type="button" class="btn ou-btn ou-btn-primary ou-btn-sm" id="btn-start-download" title="下载并校验固件，不执行刷写"><span class="ou-icon-slot" data-ou-icon="download"></span><span class="btn-label">下载固件</span></button>
+			<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-pause-download" title="暂停并断开连接，保留已下分块"><span class="ou-icon-slot" data-ou-icon="pause"></span><span class="btn-label">暂停</span></button>
+			<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-resume-download" title="从已保存断点继续下载"><span class="ou-icon-slot" data-ou-icon="play"></span><span class="btn-label">继续</span></button>
+			<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm ou-btn-stop" id="btn-cancel-download" title="停止当前任务并保留断点，稍后可在本线路续传"><span class="ou-icon-slot" data-ou-icon="stop"></span><span class="btn-label">停止</span></button>
 			</div>
 
 			<div class="ou-tlive" id="task-live-panel">
@@ -256,35 +258,38 @@
 			<div class="ou-task-more-bar"><button type="button" class="btn ou-btn ou-btn-default ou-btn-more" id="btn-task-more" style="display:none">展开更多</button></div>
 		</section>
 
-			<div class="cbi-section ou-card" id="card-log">
-		<div class="ou-card-head ou-compact-head">
-			<div class="ou-head-title-wrap">
-				<div class="ou-icon-badge slate"><span class="ou-icon-slot" data-ou-icon="terminal"></span></div>
-				<div><div class="ou-head-title-row"><h3>运行日志</h3><span class="ou-live-tag">最近</span></div></div>
-			</div>
-			<div class="ou-head-actions ou-compact-actions">
-				<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-clear-log" title="清空日志"><span class="ou-icon-slot" data-ou-icon="trash"></span><span class="btn-label">清空</span></button>
-				<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-refresh-log" title="刷新日志"><span class="ou-icon-slot" data-ou-icon="refresh"></span><span class="btn-label">刷新</span></button>
-			</div>
-		</div>
 
-		<!-- 终端风格日志窗口 -->
-		<div class="ou-terminal-window">
-			<div class="ou-terminal-titlebar">
-				<div class="ou-terminal-dots">
-					<span class="ou-dot red"></span>
-					<span class="ou-dot yellow"></span>
-					<span class="ou-dot green"></span>
-				</div>
-				<span class="ou-terminal-title">/tmp/online-upgrade.log</span>
-				<div class="ou-terminal-spacer"></div>
-				<span class="ou-terminal-limit-badge" id="log-limit-badge">上限 512KB</span>
-			</div>
-			<div class="ou-terminal ou-log" id="log-view"><div class="ou-log-empty">日志加载中...</div></div>
 		</div>
 	</div>
+
+<div class="cbi-section ou-card" id="card-log">
+	<div class="ou-card-head ou-compact-head">
+		<div class="ou-head-title-wrap">
+			<div class="ou-icon-badge slate"><span class="ou-icon-slot" data-ou-icon="terminal"></span></div>
+			<div><div class="ou-head-title-row"><h3>运行日志</h3><span class="ou-live-tag">最近</span></div></div>
 		</div>
-	</div>
+<div class="ou-head-actions ou-compact-actions">
+				<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-toggle-log" title="展开/收起日志窗口" aria-expanded="false"><span class="ou-icon-slot" data-ou-icon="chevronDown"></span><span class="btn-label">展开</span></button>
+	<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-clear-log" title="清空日志"><span class="ou-icon-slot" data-ou-icon="trash"></span><span class="btn-label">清空</span></button>
+	<button type="button" class="btn ou-btn ou-btn-default ou-btn-sm" id="btn-refresh-log" title="刷新日志"><span class="ou-icon-slot" data-ou-icon="refresh"></span><span class="btn-label">刷新</span></button>
+</div>
+</div>
+
+<!-- 终端风格日志窗口 -->
+<div class="ou-terminal-window">
+<div class="ou-terminal-titlebar">
+<div class="ou-terminal-dots">
+	<span class="ou-dot red"></span>
+	<span class="ou-dot yellow"></span>
+	<span class="ou-dot green"></span>
+</div>
+<span class="ou-terminal-title">/tmp/online-upgrade.log</span>
+<div class="ou-terminal-spacer"></div>
+<span class="ou-terminal-limit-badge" id="log-limit-badge">上限 512KB</span>
+</div>
+<div class="ou-terminal ou-log" id="log-view"><div class="ou-log-empty">日志加载中...</div></div>
+</div>
+</div>
 
 	<!-- 1. 固件状态 -->
 
@@ -297,6 +302,7 @@
 		<div class="ou-drawer-backdrop" aria-hidden="true"></div>
 		<section class="ou-drawer-panel" role="dialog" aria-modal="true" aria-label="远程状态与统一诊断">
 			<div class="ou-drawer-grip" aria-hidden="true"></div>
+			<button type="button" class="btn ou-drawer-close ou-drawer-close-x" data-ou-drawer-close="states" title="关闭面板（不会自动保存）" aria-label="关闭面板"><span class="ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span></button>
 			<div class="ou-drawer-scroll">
 				<!-- 1b. 远程状态与统一诊断（四套独立状态模型，v2.6） -->
 				<div class="cbi-section ou-card" id="card-states">
@@ -313,14 +319,7 @@
 								<p class="ou-head-sub">Actions / Releases / Artifacts / 固件兼容性四套状态各自独立，由诊断层汇总解释</p>
 							</div>
 						</div>
-						<div class="ou-head-actions">
-							<button id="btn-states-refresh" class="btn ou-btn ou-btn-primary" type="button" title="刷新四套状态模型（重新查询 GitHub）">刷新状态</button>
-							<button id="btn-states-reload" class="btn ou-btn ou-btn-default" type="button" title="仅读取缓存，不发起网络请求">读取缓存</button>
-							<button type="button" class="btn ou-btn ou-btn-danger ou-drawer-close" data-ou-drawer-close="states" title="关闭面板（不会自动保存）">
-								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span>
-								<span class="btn-label">关闭</span>
-							</button>
-						</div>
+
 					</div>
 
 					<!-- 诊断结论：置于最前，最重要 -->
@@ -365,15 +364,17 @@
 					</section>
 
 					<div class="ou-st-tools">
-						<button id="btn-probe-repo" class="btn ou-btn ou-btn-default" type="button" title="校验当前配置的仓库地址并自动发现默认分支与公开 Workflow">校验仓库</button>
-						<button id="btn-netcheck" class="btn ou-btn ou-btn-default" type="button" title="真实 HTTP 探测 GitHub API 连通性与线路状态">网络检测</button>
-						<button id="btn-clear-states" class="btn ou-btn ou-btn-default" type="button" title="清空四套状态模型与网络缓存，不影响固件、任务与日志">清空状态缓存</button>
+						<button id="btn-probe-repo" class="btn ou-btn ou-btn-default" type="button" title="校验当前配置的仓库地址并自动发现默认分支与公开 Workflow"><span class="ou-icon-slot" data-ou-icon="search"></span><span class="btn-label">校验仓库</span></button>
+						<button id="btn-netcheck" class="btn ou-btn ou-btn-default" type="button" title="真实 HTTP 探测 GitHub API 连通性与线路状态"><span class="ou-icon-slot" data-ou-icon="activity"></span><span class="btn-label">网络检测</span></button>
+						<button id="btn-clear-states" class="btn ou-btn ou-btn-default" type="button" title="清空四套状态模型与网络缓存，不影响固件、任务与日志"><span class="ou-icon-slot" data-ou-icon="trash"></span><span class="btn-label">清空状态缓存</span></button>
 					</div>
 
 					<p class="ou-hint" id="states-hint">四套状态各自独立缓存与刷新；API 故障不会覆盖已获取的真实状态。</p>
 				</div>
 
 			</div>
+			<div class="ou-drawer-footbar"><div class="ou-footbar-left"><span class="ou-footbar-note">四套状态独立 · 缓存与网络请求分开</span></div><div class="ou-footbar-actions"><button id="btn-states-refresh" class="btn ou-btn ou-btn-primary" type="button" title="刷新四套状态模型（重新查询 GitHub）"><span class="ou-icon-slot" data-ou-icon="refresh"></span><span class="btn-label">刷新状态</span></button><button id="btn-states-reload" class="btn ou-btn ou-btn-default" type="button" title="仅读取缓存，不发起网络请求"><span class="ou-icon-slot" data-ou-icon="clock"></span><span class="btn-label">读取缓存</span></button><button type="button" class="btn ou-btn ou-btn-default" data-ou-drawer-close="states" title="关闭面板"><span class="ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span><span class="btn-label">关闭</span></button></div></div>
+
 		</section>
 	</div>
 
@@ -381,6 +382,7 @@
 		<div class="ou-drawer-backdrop" aria-hidden="true"></div>
 		<section class="ou-drawer-panel" role="dialog" aria-modal="true" aria-label="配置备份与灾备恢复">
 			<div class="ou-drawer-grip" aria-hidden="true"></div>
+			<button type="button" class="btn ou-drawer-close ou-drawer-close-x" data-ou-drawer-close="backup" title="关闭面板（不会自动保存）" aria-label="关闭面板"><span class="ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span></button>
 			<div class="ou-drawer-scroll">
 				<!-- 3. 备份与恢复 -->
 				<div class="cbi-section ou-card" id="card-backup">
@@ -396,30 +398,20 @@
 								<p class="ou-head-sub">升级前后自动快照 /root/ 目录，支持打包下载及随时上传历史配置还原</p>
 							</div>
 						</div>
-						<div class="ou-btn-row">
-							<button id="btn-backup" class="btn ou-btn ou-btn-default" type="button">
-								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy10" aria-hidden="true"></span>
-								<span class="btn-label">创建备份</span>
-							</button>
-							<button id="btn-download" class="btn ou-btn ou-btn-default" type="button">
+
+					</div>
+
+					<input type="file" id="manual-backup-file" accept=".tar.gz,.tgz,.gz" style="display:none" />
+							<div class="ou-backup-actions"><button id="btn-download" class="btn ou-btn ou-btn-default" type="button">
 								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="download" aria-hidden="true"></span>
 								<span class="btn-label">下载备份</span>
-							</button>
-							<button id="btn-auto-restore" class="btn ou-btn ou-btn-default" type="button" title="从路由器本地最新备份恢复">
+							</button><button id="btn-auto-restore" class="btn ou-btn ou-btn-default" type="button" title="从路由器本地最新备份恢复">
 								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy11" aria-hidden="true"></span>
 								<span class="btn-label">自动恢复</span>
-							</button>
-							<button id="btn-manual-restore" class="btn ou-btn ou-btn-default" type="button" title="上传本地备份文件恢复">
+							</button><button id="btn-manual-restore" class="btn ou-btn ou-btn-default" type="button" title="上传本地备份文件恢复">
 								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy12" aria-hidden="true"></span>
 								<span class="btn-label">手动恢复</span>
-							</button>
-							<input type="file" id="manual-backup-file" accept=".tar.gz,.tgz,.gz" style="display:none">
-							<button type="button" class="btn ou-btn ou-btn-danger ou-drawer-close" data-ou-drawer-close="backup" title="关闭面板（不会自动保存）">
-								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span>
-								<span class="btn-label">关闭</span>
-							</button>
-						</div>
-					</div>
+							</button></div>
 
 					<div class="ou-table-responsive">
 						<table class="ou-table" id="backup-table">
@@ -436,10 +428,14 @@
 							</tbody>
 						</table>
 					</div>
-					<p class="ou-hint" id="backup-hint"></p>
 				</div>
 
 			</div>
+			<div class="ou-drawer-footbar"><div class="ou-footbar-left"><div class="ou-hint ou-footbar-hint" id="backup-hint"></div></div><div class="ou-footbar-actions"><button id="btn-backup" class="btn ou-btn ou-btn-primary" type="button">
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy10" aria-hidden="true"></span>
+								<span class="btn-label">创建备份</span>
+							</button><button type="button" class="btn ou-btn ou-btn-default" data-ou-drawer-close="backup" title="关闭面板"><span class="ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span><span class="btn-label">关闭</span></button></div></div>
+
 		</section>
 	</div>
 
@@ -447,6 +443,7 @@
 		<div class="ou-drawer-backdrop" aria-hidden="true"></div>
 		<section class="ou-drawer-panel" role="dialog" aria-modal="true" aria-label="仓库与更新源配置">
 			<div class="ou-drawer-grip" aria-hidden="true"></div>
+			<button type="button" class="btn ou-drawer-close ou-drawer-close-x" data-ou-drawer-close="config" title="关闭面板（不会自动保存）" aria-label="关闭面板"><span class="ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span></button>
 			<div class="ou-drawer-scroll">
 				<!-- 4. 仓库配置 -->
 				<div class="cbi-section ou-card" id="card-config">
@@ -457,18 +454,12 @@
 							</div>
 							<div>
 								<div class="ou-head-title-row">
-									<h3>仓库与更新源配置</h3>
+									<h3>仓库与更新源配置</h3><span class="ou-drawer-dirty" id="config-dirty" hidden>未保存的修改</span>
 								</div>
 								<p class="ou-head-sub">配置 GitHub 仓库源、智能识别 Release 附件与镜像加速节点</p>
 							</div>
 						</div>
-						<div class="ou-btn-row">
-							<span class="ou-drawer-dirty" id="config-dirty" hidden>未保存的修改</span>
-							<button type="button" class="btn ou-btn ou-btn-danger ou-drawer-close" data-ou-drawer-close="config" title="关闭面板（不会自动保存）">
-								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span>
-								<span class="btn-label">关闭</span>
-							</button>
-						</div>
+
 					</div>
 
 					<div class="ou-config-steps">
@@ -631,7 +622,7 @@
 								<label for="cfg-token">GitHub Personal Token</label>
 								<div class="ou-input-row">
 									<input type="password" id="cfg-token" class="ou-input-text" placeholder="可选，突破匿名 API 60次/小时限制" autocomplete="off">
-									<button type="button" id="btn-toggle-token" class="btn ou-btn ou-btn-default" title="切换明文/掩码显示">显示</button>
+									<button type="button" id="btn-toggle-token" class="btn ou-btn ou-btn-default" title="切换明文/掩码显示"><span class="ou-icon-slot" data-ou-icon="eye" aria-hidden="true"></span><span class="btn-label">显示</span></button>
 								</div>
 								<p class="ou-field-help">已保存的 Token 会回填到此处（默认掩码）；留空并保存会清除已存 Token。</p>
 							</div>
@@ -679,16 +670,12 @@
 					</details>
 
 					<!-- 卡片底部操作区 -->
-					<div class="ou-card-foot">
-						<div class="ou-hint" id="config-hint"></div>
-						<button id="btn-save-config" class="btn ou-btn ou-btn-primary" type="button">
-							<span class="ou-btn-svg ou-icon-slot" data-ou-icon="check" aria-hidden="true"></span>
-							<span class="btn-label">保存配置</span>
-						</button>
-					</div>
+
 				</div>
 
 			</div>
+			<div class="ou-drawer-footbar"><div class="ou-footbar-left"><div class="ou-hint ou-footbar-hint" id="config-hint"></div></div><div class="ou-footbar-actions"><button id="btn-save-config" class="btn ou-btn ou-btn-primary" type="button"><span class="ou-btn-svg ou-icon-slot" data-ou-icon="check" aria-hidden="true"></span><span class="btn-label">保存配置</span></button><button type="button" class="btn ou-btn ou-btn-default" data-ou-drawer-close="config" title="关闭面板"><span class="ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span><span class="btn-label">关闭</span></button></div></div>
+
 		</section>
 	</div>
 
@@ -696,6 +683,7 @@
 		<div class="ou-drawer-backdrop" aria-hidden="true"></div>
 		<section class="ou-drawer-panel" role="dialog" aria-modal="true" aria-label="插件版本与自我更新">
 			<div class="ou-drawer-grip" aria-hidden="true"></div>
+			<button type="button" class="btn ou-drawer-close ou-drawer-close-x" data-ou-drawer-close="plugin" title="关闭面板（不会自动保存）" aria-label="关闭面板"><span class="ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span></button>
 			<div class="ou-drawer-scroll">
 				<!-- 4.5 插件自身版本与更新（独立面板） -->
 				<div class="cbi-section ou-card ou-card-plugin" id="card-plugin">
@@ -712,24 +700,7 @@
 								<p class="ou-head-sub">独立于固件升级：按统一发布清单校验架构与 SHA256 后，原地更新 luci-app-online-upgrade，不触碰系统固件</p>
 							</div>
 						</div>
-						<div class="ou-btn-row">
-							<button id="btn-plugin-check" class="btn ou-btn ou-btn-default" type="button">
-								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
-								<span class="btn-label">检查插件更新</span>
-							</button>
-							<button id="btn-plugin-update" class="btn ou-btn ou-btn-success is-hidden" type="button" disabled>
-								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy12" aria-hidden="true"></span>
-								<span class="btn-label">更新插件</span>
-							</button>
-							<button id="btn-plugin-reload" class="btn ou-btn ou-btn-primary is-hidden" type="button">
-								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
-								<span class="btn-label">刷新页面</span>
-							</button>
-							<button type="button" class="btn ou-btn ou-btn-danger ou-drawer-close" data-ou-drawer-close="plugin" title="关闭面板（不会自动保存）">
-								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span>
-								<span class="btn-label">关闭</span>
-							</button>
-						</div>
+
 					</div>
 
 					<div class="ou-plugin-body">
@@ -777,6 +748,17 @@
 				</div>
 
 			</div>
+			<div class="ou-drawer-footbar"><div class="ou-footbar-left"><span class="ou-footbar-note">仅更新插件自身 · 不影响系统固件</span></div><div class="ou-footbar-actions"><button id="btn-plugin-check" class="btn ou-btn ou-btn-default" type="button">
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
+								<span class="btn-label">检查插件更新</span>
+							</button><button id="btn-plugin-update" class="btn ou-btn ou-btn-success is-hidden" type="button" disabled>
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="legacy12" aria-hidden="true"></span>
+								<span class="btn-label">更新插件</span>
+							</button><button id="btn-plugin-reload" class="btn ou-btn ou-btn-primary is-hidden" type="button">
+								<span class="ou-btn-svg ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span>
+								<span class="btn-label">刷新页面</span>
+							</button><button type="button" class="btn ou-btn ou-btn-default" data-ou-drawer-close="plugin" title="关闭面板"><span class="ou-icon-slot" data-ou-icon="close" aria-hidden="true"></span><span class="btn-label">关闭</span></button></div></div>
+
 		</section>
 	</div>
 
@@ -790,7 +772,7 @@
 		<div class="ou-reboot-graphic" id="reboot-graphic-mount"></div>
 		<h2 class="ou-reboot-title">路由器正在重启</h2>
 		<p class="ou-reboot-desc">固件已成功刷写，网络服务与系统配置正在自举恢复中，请耐心等待上线...</p>
-		
+
 		<div class="ou-countdown-wrap">
 			<span class="ou-countdown" id="reboot-countdown">120</span>
 			<span class="ou-countdown-unit">秒</span>
@@ -832,7 +814,7 @@
 </div>
 
 <script>window.__OU_SESSION__ = '{{ ctx.authsession || "" }}';</script>
-<script src="{{ resource }}/online-upgrade/icons.js?v=2.7.0"></script>
-<script src="{{ resource }}/online-upgrade/app.js?v=2.7.0"></script>
+<script src="{{ resource }}/online-upgrade/icons.js?v=2.7.1"></script>
+<script src="{{ resource }}/online-upgrade/app.js?v=2.7.1"></script>
 
 {% include('footer') %}

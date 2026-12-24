@@ -62,7 +62,7 @@ def main() -> None:
         "btn-start-download", "btn-pause-download", "btn-resume-download", "btn-cancel-download",
         "task-live-ring", "task-live-name", "task-live-state", "task-live-segments",
         "task-live-metrics", "task-live-speed", "task-speed-spark", "task-list", "btn-task-more",
-        "card-log", "log-view", "reboot-graphic-mount", "ou-dialog",
+        "card-log", "log-view", "manual-backup-file", "btn-toggle-log", "reboot-graphic-mount", "ou-dialog",
     ]
     missing = [i for i in required_ids if i not in ids]
     if missing:

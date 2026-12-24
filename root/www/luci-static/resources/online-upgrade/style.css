@@ -4898,4 +4898,384 @@ button:focus-visible, a:focus-visible, summary:focus-visible, .ou-filter-chip:fo
 }
 
 /* Keep drawer button visibility immediate so initial focus is never swallowed by transition:all */
-.ou-drawer .btn, .ou-drawer-close { visibility: visible !important; transition-property: color, background-color, border-color, box-shadow, opacity, transform !important; }
+.ou-drawer.is-open .btn, .ou-drawer.is-open .ou-drawer-close { visibility: visible; }
+
+
+/* ==========================================================================
+   v2.7.1 — Animated SVG motion, balanced PC/mobile layout, unified buttons
+   ========================================================================== */
+
+.ou-container { max-width: 1320px; }
+
+/* ---------- 1. Animated SVG motion (visible without hover, reduced-motion aware) ---------- */
+@keyframes ouLaneFlow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -32px; } }
+@keyframes ouIconBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2.2px); } }
+@keyframes ouIconBobUp { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.2px); } }
+@keyframes ouCloudArrow { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2px); } }
+@keyframes ouWaveBeat { 0%, 100% { transform: scaleY(0.78); } 50% { transform: scaleY(1.08); } }
+@keyframes ouBoltPulse { 0%, 100% { opacity: 0.78; transform: scale(0.96); } 50% { opacity: 1; transform: scale(1.06); } }
+@keyframes ouHaloBreathe { 0%, 100% { opacity: 0.38; } 50% { opacity: 0.9; } }
+@keyframes ouLedBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+@keyframes ouSparkHalo { 0%, 100% { opacity: 0.12; } 50% { opacity: 0.42; } }
+@keyframes ouSegWave { 0%, 100% { opacity: 0.16; } 50% { opacity: 0.95; } }
+@keyframes ouDotBeat { 0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.35); } 70% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); } 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); } }
+
+.ou-hero-svg .ou-lane-flow {
+	opacity: 0.9;
+	animation: ouLaneFlow 1.7s linear infinite;
+}
+.ou-hero-svg.mode-running .ou-lane-flow,
+.ou-hero-svg.mode-flashing .ou-lane-flow {
+	opacity: 1;
+	animation-duration: 0.65s;
+	stroke-width: 2.8;
+}
+.ou-hero-svg.mode-paused .ou-lane-flow { opacity: 0.6; stroke: #f59e0b; animation-play-state: paused; }
+.ou-hero-svg.mode-done .ou-lane-flow { opacity: 0.85; animation-duration: 2.4s; }
+.ou-hero-svg.mode-error .ou-lane-flow { opacity: 0.5; animation-duration: 3.2s; }
+.ou-source-halo { animation: ouHaloBreathe 2.6s ease-in-out infinite; }
+.ou-cloud-arrow { animation: ouCloudArrow 1.5s ease-in-out infinite; }
+.ou-router-led { animation: ouLedBlink 1.3s ease-in-out infinite; }
+.ou-hero-arc { transition: stroke-dashoffset 0.4s ease; }
+.ou-hero-packet { pointer-events: none; }
+
+.ou-p-bob { animation: ouIconBob 2.2s ease-in-out infinite; }
+.ou-p-bob-up { animation: ouIconBobUp 2.2s ease-in-out infinite; }
+.ou-p-hand, .ou-p-rotor { transform-origin: 12px 12px; transform-box: view-box; }
+.ou-p-hand { animation: ouSpin 16s linear infinite; }
+.ou-p-wave, .ou-p-bolt { transform-origin: 12px 12px; transform-box: view-box; }
+.ou-p-wave { animation: ouWaveBeat 1.9s ease-in-out infinite; }
+.ou-p-bolt { animation: ouBoltPulse 1.8s ease-in-out infinite; }
+button:hover [data-ou-icon="refresh"] .ou-p-rotor,
+button:hover [data-ou-icon="legacy11"] .ou-p-rotor,
+button:disabled [data-ou-icon="refresh"] .ou-p-rotor {
+	animation: ouSpin 0.9s linear infinite;
+}
+button:hover [data-ou-icon="download"] .ou-p-bob { animation-duration: 0.75s; }
+.ou-container .ou-dot.ok { animation: ouDotBeat 2.4s ease-out infinite; }
+
+.ou-ring-orbit {
+	transform-origin: 42px 42px;
+	transform-box: view-box;
+	animation: ouSpin 16s linear infinite;
+	opacity: 0.5;
+}
+.ou-ring-svg.is-active .ou-ring-orbit { animation-duration: 4s; opacity: 0.9; }
+.ou-ring-arc { transition: stroke-dashoffset 0.4s ease; }
+.ou-seg-wave { animation: ouSegWave 1.6s ease-in-out infinite; fill: #38bdf8; }
+.ou-seg-active { animation: ouSegPulse 1.05s ease-in-out infinite alternate; }
+.ou-spark-halo { animation: ouSparkHalo 2s ease-in-out infinite; }
+
+/* ---------- 2. Unified button system (one height / radius / typography) ---------- */
+.ou-container .btn.ou-btn,
+.ou-container button.ou-btn,
+.ou-overlay .btn.ou-btn {
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	flex: 0 0 auto;
+	gap: 6px !important;
+	width: auto;
+	height: 34px !important;
+	min-height: 34px !important;
+	max-height: 34px !important;
+	padding: 0 12px !important;
+	margin: 0 !important;
+	border-radius: 9px !important;
+	font-size: 12.5px !important;
+	font-weight: 600 !important;
+	line-height: 1 !important;
+	letter-spacing: 0 !important;
+	white-space: nowrap !important;
+	cursor: pointer !important;
+	text-decoration: none !important;
+	transform: none !important;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+	transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease !important;
+}
+.ou-container .btn.ou-btn:hover:not(:disabled),
+.ou-container button.ou-btn:hover:not(:disabled) { transform: none !important; }
+.ou-container .btn.ou-btn .ou-icon-slot,
+.ou-container button.ou-btn .ou-icon-slot {
+	width: 14px !important; height: 14px !important; flex: 0 0 14px !important; display: inline-flex !important;
+}
+.ou-container .btn.ou-btn-sm,
+.ou-container button.ou-btn-sm { height: 34px !important; min-height: 34px !important; max-height: 34px !important; padding: 0 12px !important; font-size: 12.5px !important; }
+.ou-container .btn.ou-btn-lg { height: 40px !important; min-height: 40px !important; max-height: 40px !important; padding: 0 18px !important; font-size: 13.5px !important; border-radius: 10px !important; }
+
+.ou-container .btn.ou-btn-primary {
+	background: #2563eb !important; border-color: #2563eb !important; color: #ffffff !important;
+	box-shadow: 0 2px 6px rgba(37, 99, 235, 0.18) !important;
+}
+.ou-container .btn.ou-btn-primary:hover:not(:disabled) { background: #1d4ed8 !important; border-color: #1d4ed8 !important; color: #ffffff !important; box-shadow: 0 3px 10px rgba(37, 99, 235, 0.26) !important; }
+.ou-container .btn.ou-btn-success { background: #059669 !important; border-color: #059669 !important; color: #ffffff !important; }
+.ou-container .btn.ou-btn-success:hover:not(:disabled) { background: #047857 !important; border-color: #047857 !important; color: #ffffff !important; }
+.ou-container .btn.ou-btn-default { background: #ffffff !important; border-color: #d7e0ec !important; color: #334155 !important; }
+.ou-container .btn.ou-btn-default:hover:not(:disabled) { background: #f1f5f9 !important; border-color: #93c5fd !important; color: #1d4ed8 !important; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06) !important; }
+.ou-container .btn.ou-btn-danger { background: #ffffff !important; border-color: #fecaca !important; color: #dc2626 !important; box-shadow: none !important; }
+.ou-container .btn.ou-btn-danger:hover:not(:disabled) { background: #fef2f2 !important; border-color: #f87171 !important; color: #b91c1c !important; transform: none !important; }
+.ou-container .btn.ou-btn:disabled { opacity: 0.5 !important; cursor: not-allowed !important; transform: none !important; box-shadow: none !important; }
+
+.ou-container .btn.ou-btn-icon-sm,
+.ou-container #card-tasks .ou-btn-icon-sm,
+.ou-container .ou-workspace-grid .ou-btn-icon-sm {
+	width: 34px !important; min-width: 34px !important; max-width: 34px !important;
+	height: 34px !important; min-height: 34px !important; max-height: 34px !important;
+	padding: 0 !important; border-radius: 9px !important;
+}
+.ou-container #card-tasks .ou-btn-more { height: 34px !important; min-height: 34px !important; font-size: 12.5px !important; padding: 0 12px !important; }
+.ou-container .ou-icon-act { width: 30px !important; height: 30px !important; min-height: 30px !important; border-radius: 8px !important; }
+
+/* Chips & pills: distinct from rectangular action buttons, but internally uniform */
+.ou-container .ou-quick-pill {
+	display: inline-flex !important; align-items: center; justify-content: center;
+	height: 27px !important; min-height: 27px !important; padding: 0 10px !important; margin: 0 !important;
+	border-radius: 999px !important; font-size: 11px !important; font-weight: 500 !important;
+	background: #f8fafc !important; border: 1px solid #e2e8f0 !important; color: #475569 !important;
+	box-shadow: none !important; cursor: pointer;
+}
+.ou-container .ou-quick-pill:hover { background: #eff6ff !important; border-color: #93c5fd !important; color: #1d4ed8 !important; }
+.ou-dialog-close { border-radius: 9px !important; }
+
+/* ---------- 3. Hero & module rail ---------- */
+.ou-container #ou-hero-card { padding: 16px 22px !important; gap: 18px; margin-bottom: 12px !important; border-radius: 15px !important; min-height: 112px; }
+.ou-container .ou-hero-visual { flex: 0 1 410px !important; width: 410px !important; max-width: 46% !important; height: 100px !important; }
+
+.ou-container #card-modules.ou-module-rail { margin-bottom: 14px !important; }
+
+/* ---------- 4. Balanced two-column workspace (equal-height cards, no bottom-left void) ---------- */
+.ou-workspace-grid {
+	display: grid !important;
+	grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr) !important;
+	gap: 14px !important;
+	align-items: stretch !important;
+}
+.ou-col-main, .ou-side-stack { display: flex !important; flex-direction: column; gap: 12px; min-width: 0; }
+.ou-container .ou-workspace-grid #card-status,
+.ou-container .ou-workspace-grid #card-tasks {
+	flex: 1 0 auto;
+	display: flex;
+	flex-direction: column;
+}
+.ou-container .ou-workspace-grid #card-progress { flex: 0 0 auto !important; margin-top: 10px !important; }
+.ou-container .ou-workspace-grid #card-tasks > .ou-card-head,
+.ou-container .ou-workspace-grid #card-status > .ou-card-head { flex: 0 0 auto; margin-bottom: 10px !important; }
+
+/* Task controls as an aligned 4-button bar */
+.ou-container #card-tasks .ou-task-controls,
+.ou-container .ou-workspace-grid #card-tasks .ou-task-controls {
+	display: grid !important;
+	grid-template-columns: 1.38fr 1fr 1fr 1fr !important;
+	gap: 7px !important;
+	width: 100% !important;
+	margin: 0 0 10px !important;
+	flex: 0 0 auto;
+}
+.ou-container #card-tasks .ou-task-controls .ou-btn,
+.ou-container .ou-workspace-grid #card-tasks .ou-task-controls .ou-btn {
+	width: 100% !important; min-width: 0 !important; height: 34px !important; min-height: 34px !important; max-height: 34px !important;
+	padding: 0 6px !important; font-size: 12px !important; border-radius: 9px !important; justify-content: center !important;
+}
+.ou-container #card-tasks .ou-task-controls .ou-btn .ou-icon-slot { width: 13px !important; height: 13px !important; flex-basis: 13px !important; }
+
+/* Compact horizontal spec rows: full values & device strings, never ellipsized */
+.ou-container .ou-workspace-grid .ou-stat-grid { grid-template-columns: minmax(0, 1fr) !important; gap: 6px !important; margin-bottom: 10px !important; }
+.ou-container .ou-workspace-grid .ou-stat-card {
+	display: flex !important; flex-direction: row !important; align-items: center !important; gap: 10px !important;
+	padding: 7px 11px !important; border-radius: 10px !important; background: #f8fafc !important; min-height: 0 !important;
+}
+.ou-container .ou-workspace-grid .ou-stat-icon-wrap { width: 28px !important; height: 28px !important; flex: 0 0 28px !important; margin: 0 !important; border-radius: 8px !important; display: inline-flex; align-items: center; justify-content: center; }
+.ou-container .ou-workspace-grid .ou-stat-meta {
+	flex: 1 1 auto; min-width: 0; display: grid !important;
+	grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) !important;
+	grid-template-rows: auto auto !important; column-gap: 10px !important; row-gap: 2px !important;
+}
+.ou-container .ou-workspace-grid .ou-stat-label,
+.ou-container .ou-workspace-grid .ou-stat-label-row { grid-column: 1; grid-row: 1; margin: 0 !important; }
+.ou-container .ou-workspace-grid .ou-stat-val {
+	grid-column: 1; grid-row: 2; white-space: normal !important; overflow: visible !important; text-overflow: clip !important;
+	font-size: 12.5px !important; line-height: 1.35 !important; word-break: break-word;
+}
+.ou-container .ou-workspace-grid .ou-stat-sub {
+	grid-column: 2; grid-row: 1 / span 2; align-self: center; text-align: right;
+	white-space: normal !important; overflow: visible !important; text-overflow: clip !important;
+	font-size: 10.5px !important; line-height: 1.4 !important; color: #64748b !important;
+}
+.ou-container .ou-workspace-grid .ou-evidence { margin-bottom: 10px !important; padding: 10px 11px !important; }
+.ou-container .ou-workspace-grid .ou-evidence-chips { max-height: none; }
+.ou-container .ou-workspace-grid .ou-notice-box { margin-top: auto !important; padding: 7px 10px !important; }
+.ou-container #card-tasks .ou-task-hint:empty { display: none !important; }
+.ou-container .ou-titem-empty { padding: 14px 10px !important; }
+
+/* ---------- 5. Full-width adaptive log card ---------- */
+.ou-container > #card-log,
+.ou-container #card-log {
+	margin: 14px 0 0 !important; padding: 14px !important; border-radius: 15px !important;
+	border: 1px solid var(--ou-line) !important; background: var(--ou-glass) !important;
+	backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}
+.ou-container #card-log > .ou-card-head { margin-bottom: 10px !important; }
+.ou-container #card-log .ou-head-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-left: auto !important; }
+#btn-toggle-log .ou-svg { transition: transform 0.2s ease; }
+#card-log.is-expanded #btn-toggle-log .ou-svg { transform: rotate(180deg); }
+.ou-container #card-log .ou-log-toolbar {
+	display: flex !important; flex-direction: row !important; flex-wrap: wrap !important;
+	align-items: center !important; justify-content: space-between !important; gap: 5px 12px !important;
+	padding: 5px 10px !important; margin: 0 !important;
+}
+.ou-container #card-log .ou-log-summary { margin: 0 !important; flex: 0 1 auto; font-size: 10.5px !important; }
+.ou-container #card-log .ou-log-filters { display: flex !important; flex-wrap: wrap !important; gap: 4px !important; flex: 0 1 auto; max-width: 100%; }
+.ou-container #card-log .ou-log-chip { min-height: 22px !important; height: 22px !important; padding: 0 8px !important; font-size: 10.5px !important; border-radius: 6px !important; display: inline-flex !important; align-items: center; gap: 3px; }
+.ou-container #card-log .ou-terminal.ou-log {
+	height: 196px !important; min-height: 196px !important; max-height: 196px !important;
+	border-radius: 0 0 11px 11px !important; overflow-y: auto !important;
+}
+.ou-container #card-log.is-expanded .ou-terminal.ou-log { height: 420px !important; min-height: 420px !important; max-height: 420px !important; }
+.ou-container #card-log .ou-terminal-titlebar { border-radius: 11px 11px 0 0 !important; }
+
+/* ---------- 6. Drawer shell: fixed corner close + slim sticky head + fixed bottom action bar ---------- */
+.ou-drawer-panel { width: min(680px, 100%) !important; background: #ffffff !important; }
+.ou-container .ou-drawer-close-x,
+.ou-drawer-close-x {
+	position: absolute !important;
+	top: 14px !important;
+	right: 14px !important;
+	left: auto !important;
+	z-index: 30 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	width: 34px !important; min-width: 34px !important; max-width: 34px !important;
+	height: 34px !important; min-height: 34px !important; max-height: 34px !important;
+	padding: 0 !important; margin: 0 !important;
+	border-radius: 10px !important;
+	border: 1px solid #e2e8f0 !important;
+	background: #f8fafc !important;
+	color: #475569 !important;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05) !important;
+	cursor: pointer !important;
+	visibility: visible !important;
+	transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease !important;
+}
+.ou-container .ou-drawer-close-x:hover {
+	background: #fee2e2 !important; border-color: #fca5a5 !important; color: #dc2626 !important; box-shadow: none !important;
+}
+.ou-container .ou-drawer-close-x:focus-visible { outline: 2px solid #2563eb !important; outline-offset: 2px !important; }
+.ou-drawer-close-x .ou-icon-slot { width: 17px !important; height: 17px !important; display: inline-flex; transition: transform 0.25s ease; }
+.ou-drawer-close-x:hover .ou-icon-slot { transform: rotate(90deg); }
+
+.ou-container .ou-drawer-panel .ou-card .ou-card-head {
+	position: sticky !important; top: 0 !important; z-index: 6 !important;
+	margin: 0 -22px 12px !important; padding: 15px 62px 12px 22px !important;
+	background: rgba(255, 255, 255, 0.97) !important; border-bottom: 1px solid #edf2f7 !important;
+	display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px !important;
+}
+.ou-container .ou-drawer-panel .ou-card { padding: 0 22px 20px !important; }
+.ou-container .ou-drawer-panel .ou-head-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ou-container .ou-drawer-panel .ou-drawer-dirty { margin: 0 !important; font-size: 11px !important; padding: 2px 8px !important; }
+
+.ou-drawer-footbar {
+	flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+	padding: 12px 22px calc(12px + env(safe-area-inset-bottom, 0px));
+	border-top: 1px solid #e6edf6; background: #ffffff; box-shadow: 0 -8px 20px rgba(15, 23, 42, 0.04); z-index: 8;
+}
+.ou-footbar-left { min-width: 0; flex: 0 1 auto; }
+.ou-footbar-note { font-size: 11.5px; color: #94a3b8; white-space: nowrap; }
+.ou-footbar-hint { font-size: 11.5px !important; margin: 0 !important; line-height: 1.4; color: #475569 !important; word-break: break-all; }
+.ou-footbar-hint:empty { display: none !important; }
+.ou-footbar-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+
+/* Drawer inner form & action groups tidy and aligned with 34px button height */
+.ou-backup-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 2px 0 14px; }
+.ou-backup-actions .ou-btn { width: 100% !important; }
+.ou-drawer-panel .ou-form-card { padding: 13px 14px !important; margin-bottom: 10px !important; border-radius: 12px !important; }
+.ou-drawer-panel .ou-input-text { height: 34px !important; min-height: 34px !important; border-radius: 8px !important; padding: 0 10px !important; font-size: 12.5px !important; }
+.ou-drawer-panel .ou-input-row .ou-btn, .ou-drawer-panel .ou-btn-row .ou-btn { height: 34px !important; min-height: 34px !important; }
+.ou-drawer-panel .ou-st-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 8px; }
+.ou-drawer-panel .ou-st-tools .ou-btn { flex: 1 1 auto; }
+
+/* ---------- 7. Responsive PC / tablet / phone ---------- */
+@media (max-width: 1100px) {
+	.ou-workspace-grid { grid-template-columns: minmax(0, 1fr) !important; }
+	.ou-container .ou-hero-visual { flex-basis: 360px !important; width: 360px !important; max-width: 48% !important; }
+}
+@media (max-width: 860px) {
+	.ou-container #ou-hero-card { flex-direction: column; align-items: stretch !important; gap: 10px !important; min-height: 0; padding: 14px 16px !important; }
+	.ou-container .ou-hero-visual { width: 100% !important; max-width: 100% !important; flex: 0 0 auto !important; height: 98px !important; }
+}
+@media (max-width: 760px) {
+	.ou-container .ou-drawer-panel { width: 100% !important; height: 90vh !important; max-height: 90vh !important; min-height: 0 !important; border-radius: 18px 18px 0 0 !important; }
+	.ou-container .ou-drawer-close-x { top: 12px !important; right: 12px !important; width: 36px !important; min-width: 36px !important; max-width: 36px !important; height: 36px !important; min-height: 36px !important; max-height: 36px !important; }
+	.ou-container .ou-drawer-panel .ou-card { padding: 0 14px 16px !important; }
+	.ou-container .ou-drawer-panel .ou-card .ou-card-head {
+		margin: 0 -14px 12px !important; padding: 12px 58px 11px 14px !important;
+	}
+	.ou-drawer-footbar { padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); gap: 8px; flex-wrap: wrap; }
+	.ou-footbar-note { display: none; }
+	.ou-footbar-left { flex: 0 0 auto; max-width: 100%; }
+	.ou-footbar-left:not(:empty):has(.ou-footbar-hint:not(:empty)) { flex: 1 1 100%; }
+	.ou-footbar-actions { flex: 1 1 auto; display: flex !important; flex-wrap: nowrap !important; gap: 7px !important; width: 100%; margin-left: 0 !important; }
+	.ou-footbar-actions .ou-btn { flex: 1 1 0 !important; min-width: 0 !important; padding: 0 8px !important; font-size: 12px !important; }
+	.ou-backup-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.ou-drawer-panel .ou-input-row { flex-wrap: wrap; }
+	.ou-drawer-panel .ou-input-row .ou-btn { flex: 1 1 auto; }
+
+	.ou-container #card-log { padding: 12px !important; }
+	.ou-container #card-log > .ou-card-head { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px !important; }
+	.ou-container #card-log .ou-head-actions { margin-left: auto !important; width: auto !important; flex-wrap: nowrap !important; }
+	.ou-container #card-log .ou-head-actions .ou-btn { padding: 0 9px !important; font-size: 11.5px !important; }
+	.ou-container #card-log .ou-log-toolbar { gap: 5px !important; }
+	.ou-container #card-log .ou-log-filters { flex-wrap: nowrap !important; overflow-x: auto !important; width: 100% !important; flex: 1 1 100% !important; }
+	.ou-container #card-log .ou-log-chip { min-height: 26px !important; height: 26px !important; }
+	.ou-container #card-log .ou-terminal.ou-log { height: 210px !important; min-height: 210px !important; max-height: 210px !important; }
+	.ou-container #card-log.is-expanded .ou-terminal.ou-log { height: 380px !important; min-height: 380px !important; max-height: 380px !important; }
+}
+@media (max-width: 560px) {
+	.ou-container .ou-workspace-grid .ou-stat-meta { grid-template-columns: minmax(0, 1fr) !important; }
+	.ou-container .ou-workspace-grid .ou-stat-sub { grid-column: 1 !important; grid-row: 3 !important; text-align: left !important; }
+	.ou-container #card-tasks .ou-task-controls .ou-btn { font-size: 11.5px !important; padding: 0 4px !important; gap: 4px !important; }
+}
+@supports not selector(:has(*)) {
+	.ou-footbar-left { flex: 1 1 auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ou-lane-flow, .ou-source-halo, .ou-cloud-arrow, .ou-router-led,
+	.ou-p-bob, .ou-p-bob-up, .ou-p-hand, .ou-p-rotor, .ou-p-wave, .ou-p-bolt,
+	.ou-ring-orbit, .ou-seg-wave, .ou-seg-active, .ou-spark-halo,
+	.ou-container .ou-dot.ok, button:hover [data-ou-icon="refresh"] .ou-p-rotor, button:disabled [data-ou-icon="refresh"] .ou-p-rotor {
+		animation: none !important;
+	}
+	.ou-drawer-close-x .ou-icon-slot, #btn-toggle-log .ou-svg { transition: none !important; }
+}
+
+/* 卡片头部按钮同样严格统一为 34px（覆盖 .ou-workspace-grid .ou-card-head .ou-btn 的 32px 规则） */
+.ou-container .ou-workspace-grid .ou-card-head .ou-btn,
+.ou-container .ou-card-head .btn.ou-btn { height: 34px !important; min-height: 34px !important; max-height: 34px !important; padding: 0 12px !important; font-size: 12.5px !important; border-radius: 9px !important; gap: 6px !important; }
+
+/* 修复 1：关闭态抽屉及其所有子元素彻底不可见，杜绝任何按钮透出 */
+.ou-drawer:not(.is-open), .ou-drawer:not(.is-open) * { visibility: hidden !important; pointer-events: none !important; }
+
+/* 修复 2：带前缀图标的输入框恢复左侧留白，图标精确垂直居中不压字 */
+.ou-drawer-panel .ou-input-wrap { position: relative !important; }
+.ou-drawer-panel .ou-input-wrap > .ou-input-svg,
+.ou-drawer-panel .ou-input-wrap .ou-input-svg { position: absolute !important; left: 10px !important; top: 50% !important; transform: translateY(-50%) !important; width: 15px !important; height: 15px !important; color: #64748b !important; pointer-events: none !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; margin: 0 !important; }
+.ou-drawer-panel .ou-input-wrap > .ou-input-text,
+.ou-drawer-panel .ou-input-wrap .ou-input-text { padding-left: 32px !important; }
+
+/* 修复 3：手机/平板端保留动态拓扑横幅与完整机型副标题 */
+@media (max-width: 860px) {
+	.ou-container .ou-hero-visual { display: block !important; width: 100% !important; flex: 0 0 auto !important; height: 66px !important; max-width: 420px; align-self: center; margin: 0 auto; }
+	.ou-container .ou-hero-svg { width: 100% !important; height: 100% !important; }
+}
+@media (max-width: 760px) {
+	.ou-container .ou-workspace-grid .ou-stat-meta { align-items: stretch !important; }
+	.ou-container .ou-workspace-grid .ou-stat-sub { display: block !important; text-align: left !important; margin-top: 2px !important; font-size: 11px !important; line-height: 1.45 !important; color: #64748b !important; white-space: normal !important; }
+}
+
+@media (max-width: 760px) {
+	.ou-container .ou-card { align-items: stretch !important; }
+	.ou-container #card-log .ou-card-head { justify-content: space-between !important; text-align: left !important; }
+	.ou-container #card-log .ou-head-title-wrap { margin-left: 0 !important; margin-right: auto !important; }
+	.ou-container #card-log .ou-head-actions { margin-left: auto !important; margin-right: 0 !important; justify-content: flex-end !important; }
+}

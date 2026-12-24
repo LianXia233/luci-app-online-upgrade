@@ -1582,7 +1582,7 @@
 		var pct = total > 0 ? Math.min(100, done * 100 / total) : (t.state === 'done' ? 100 : (Number(t.progress) || 0));
 		var tone = t.state === 'paused' ? 'amber' : t.state === 'done' ? 'green' : t.state === 'failed' ? 'red' : t.state === 'aborted' ? 'muted' : 'blue';
 		var shortLabel = taskDisplayState(t).replace('下载中', '传输中');
-		OUIcons.renderRing($('task-live-ring'), pct, { tone: tone, label: shortLabel });
+		OUIcons.renderRing($('task-live-ring'), pct, { tone: tone, label: shortLabel, active: t.state === 'running' });
 		OUIcons.renderSegments($('task-live-segments'), chunkStatesFor(t), { max: 48, height: 20 });
 		var running = t.state === 'running';
 		if (running && (Date.now() - lastSpeedSampleTs > 1000)) {
@@ -3397,7 +3397,7 @@
 		btn.addEventListener('click', function () {
 			var show = field.type === 'password';
 			field.type = show ? 'text' : 'password';
-			btn.textContent = show ? '隐藏' : '显示';
+			var lbl = btn.querySelector('.btn-label'); if (lbl) lbl.textContent = show ? '隐藏' : '显示';
 		});
 	})();
 		$('btn-upgrade').addEventListener('click', function () { startUpgrade(false); });
@@ -3413,6 +3413,16 @@
 		$('btn-apply-asset').addEventListener('click', applyAsset);
 		$('btn-save-config').addEventListener('click', saveConfig);
 		$('btn-refresh-log').addEventListener('click', refreshLog);
+		var logTgl = $('btn-toggle-log');
+		if (logTgl) logTgl.addEventListener('click', function () {
+			var lc = $('card-log');
+			if (!lc) return;
+			var open = !lc.classList.contains('is-expanded');
+			lc.classList.toggle('is-expanded', open);
+			logTgl.setAttribute('aria-expanded', open ? 'true' : 'false');
+			var lbl = logTgl.querySelector('.btn-label');
+			if (lbl) lbl.textContent = open ? '收起' : '展开';
+		});
 		$('btn-clear-log').addEventListener('click', clearLog);
 		$('btn-refresh-tasks').addEventListener('click', refreshTasks);
 		$('btn-task-more').addEventListener('click', function () { taskExpanded = !taskExpanded; renderTaskList(); });
