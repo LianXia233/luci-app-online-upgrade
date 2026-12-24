@@ -283,6 +283,310 @@ fn release_candidates<'a>(
     }
 }
 
+
+/// 读取 GitHub 资产自带的 `digest` 字段（形如 `sha256:<64hex>`），校验合法性后返回小写 64 位哈希。
+fn digest_from_asset(a: &Value) -> Option<String> {
+    let raw = a.get("digest").and_then(|d| d.as_str())?;
+    let hex = raw.strip_prefix("sha256:").unwrap_or(raw).trim();
+    if hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(hex.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn percent_decode_str(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(v) = u8::from_str_radix(hex, 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
+fn html_decode_basic(s: &str) -> String {
+    s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+}
+
+/// 提取 `href` 属性值列表（支持单双引号），并还原 HTML 实体。
+fn extract_hrefs(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (idx, _) in html.match_indices("href=") {
+        let rest = &html[idx + 5..];
+        let mut chars = rest.chars();
+        let Some(q) = chars.next() else { continue };
+        if q != '"' && q != '\'' {
+            continue;
+        }
+        let body = &rest[q.len_utf8()..];
+        let Some(close) = body.find(q) else { continue };
+        out.push(html_decode_basic(&body[..close]));
+    }
+    out
+}
+
+fn valid_web_tag(t: &str) -> bool {
+    !t.is_empty()
+        && t != "."
+        && t != ".."
+        && !t.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '`')
+        })
+}
+
+/// 从 GitHub `/releases` 列表页 HTML 按页面顺序提取去重、percent 解码后的 tag 列表。
+/// GitHub 该页面本身只展示公开 Release（按时间倒序）。
+fn parse_tags_from_releases_html(html: &str, repo: &str) -> Vec<String> {
+    let marker = format!("/{repo}/releases/tag/");
+    let mut tags: Vec<String> = Vec::new();
+    for href in extract_hrefs(html) {
+        let Some(pos) = href.find(&marker) else { continue };
+        let tail = &href[pos + marker.len()..];
+        let end = tail.find(['?', '#', '/']).unwrap_or(tail.len());
+        let tag = percent_decode_str(&tail[..end]);
+        if valid_web_tag(&tag) && !tags.iter().any(|t| t == &tag) {
+            tags.push(tag);
+        }
+    }
+    tags
+}
+
+fn parse_human_size_bytes(s: &str) -> Option<u64> {
+    let mut parts = s.trim().split_whitespace();
+    let num: f64 = parts.next()?.replace(',', "").parse().ok()?;
+    let unit = parts.next()?.to_ascii_uppercase();
+    if parts.next().is_some() || num < 0.0 {
+        return None;
+    }
+    let mult = match unit.as_str() {
+        "B" => 1.0,
+        "KB" | "KIB" => 1024.0,
+        "MB" | "MIB" => 1024.0 * 1024.0,
+        "GB" | "GIB" => 1024.0 * 1024.0 * 1024.0,
+        "TB" | "TIB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((num * mult).round() as u64)
+}
+
+fn safe_web_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '<' | '>'))
+}
+
+/// 解析 `expanded_assets/<tag>` HTML 片段为 GitHub API 同构的资产 JSON 列表。
+/// 每项包含 `name`、可用的 `size`（字节）、官方 `digest`（SHA256）与 `browser_download_url`。
+fn parse_expanded_assets_html(html: &str, repo: &str, tag: &str) -> Vec<Value> {
+    let enc_tag = url_path_encode(tag);
+    let markers = vec![
+        format!("/{repo}/releases/download/{enc_tag}/"),
+        format!("/{repo}/releases/download/{tag}/"),
+    ];
+    let mut out: Vec<Value> = Vec::new();
+    for (start, _) in html.match_indices("<li") {
+        let tail = &html[start..];
+        let Some(end_rel) = tail.find("</li>") else { continue };
+        let block = &tail[..end_rel + 5];
+
+        let mut found_href: Option<(String, String)> = None; // (marker, raw_file_segment)
+        'href_scan: for href in extract_hrefs(block) {
+            for m in &markers {
+                if let Some(pos) = href.find(m) {
+                    let raw_seg = &href[pos + m.len()..];
+                    let cut = raw_seg.find(['?', '#']).unwrap_or(raw_seg.len());
+                    let seg = &raw_seg[..cut];
+                    if !seg.is_empty() {
+                        found_href = Some((m.clone(), seg.to_string()));
+                        break 'href_scan;
+                    }
+                }
+            }
+        }
+        let Some((m, raw_seg)) = found_href else { continue };
+        let filename = percent_decode_str(&raw_seg);
+        if !safe_web_filename(&filename) || out.iter().any(|v| asset_name(v) == filename) {
+            continue;
+        }
+        let dl_url = format!("https://github.com{m}{raw_seg}");
+
+        let mut obj: Vec<(String, Value)> = vec![
+            ("name".into(), Value::str(&filename)),
+            ("browser_download_url".into(), Value::str(&dl_url)),
+        ];
+
+        // 提取文件大小（如 `<span ...>74 MB</span>`）
+        for (sp, _) in block.match_indices("<span") {
+            let s_tail = &block[sp..];
+            let Some(gt) = s_tail.find('>') else { continue };
+            let after = &s_tail[gt + 1..];
+            let Some(lt) = after.find("</span>") else { continue };
+            let text = after[..lt].trim();
+            if let Some(sz) = parse_human_size_bytes(text) {
+                obj.push(("size".into(), Value::num(sz)));
+                break;
+            }
+        }
+
+        // 提取 GitHub 官方计算的 `sha256:...` digest
+        for (p, _) in block.match_indices("sha256:") {
+            let h = &block[p + 7..];
+            if h.len() >= 64 {
+                let cand = &h[..64];
+                if cand.chars().all(|c| c.is_ascii_hexdigit()) {
+                    obj.push(("digest".into(), Value::str(&format!("sha256:{}", cand.to_ascii_lowercase()))));
+                    break;
+                }
+            }
+        }
+
+        out.push(Value::Obj(obj));
+    }
+    out
+}
+
+/// 直接拉取网页 HTML（优先官方直连避免第三方代理拒绝 HTML 页面，失败再走配置的加速代理）。
+async fn fetch_web_html(client: &reqwest::Client, url: &str, cfg: &Cfg) -> Result<String, String> {
+    let mut urls = vec![url.to_string()];
+    if !cfg.proxy.is_empty() {
+        let proxied = prefixed(&cfg.proxy, url);
+        if proxied != url {
+            urls.push(proxied);
+        }
+    }
+    let mut last_err = String::new();
+    for u in urls {
+        match client.get(&u).timeout(Duration::from_secs(15)).send().await {
+            Ok(resp) => {
+                let code = resp.status().as_u16();
+                if (200..300).contains(&code) {
+                    match resp.text().await {
+                        Ok(t) => return Ok(t),
+                        Err(e) => last_err = format!("读取网页内容失败: {e}"),
+                    }
+                } else {
+                    last_err = format!("网页返回 HTTP {code}");
+                }
+            }
+            Err(e) => last_err = format!("网页请求失败: {e}"),
+        }
+    }
+    Err(last_err)
+}
+
+fn web_release_json_value(tag: &str, repo: &str, assets: Vec<Value>) -> Value {
+    Value::Obj(vec![
+        ("tag_name".into(), Value::str(tag)),
+        ("draft".into(), Value::Bool(false)),
+        ("prerelease".into(), Value::Bool(false)),
+        (
+            "html_url".into(),
+            Value::str(&format!("https://github.com/{repo}/releases/tag/{}", url_path_encode(tag))),
+        ),
+        ("name".into(), Value::str(tag)),
+        ("published_at".into(), Value::str("")),
+        ("created_at".into(), Value::str("")),
+        ("updated_at".into(), Value::str("")),
+        ("body".into(), Value::str("")),
+        ("assets".into(), Value::Arr(assets)),
+    ])
+}
+
+/// 固件 Release 的免 API 配额网页兜底：
+/// - `latest` / `latest@<regex>`：读取 `/releases` 列表页按序提取 tag（支持中文 tag），
+///   再套用 `tag_filter`，依次读取各 tag 的 `expanded_assets`，收集前 3 个有附件的 Release
+///   组成 JSON 数组（保持 `check()` 主循环多候选容错语义不变）；
+/// - 固定 tag：直接读取该 tag 的 `expanded_assets`，输出与 REST `releases/tags/<tag>` 相同的单对象 JSON。
+async fn fetch_firmware_web_releases(
+    client: &reqwest::Client,
+    cfg: &Cfg,
+    effective: &str,
+    use_latest: bool,
+    tag_filter: &Option<Regex>,
+) -> Result<String, String> {
+    if !use_latest {
+        let tag = effective.trim();
+        let exp_url = format!(
+            "https://github.com/{}/releases/expanded_assets/{}",
+            cfg.repo,
+            url_path_encode(tag)
+        );
+        let html = fetch_web_html(client, &exp_url, cfg).await?;
+        let assets = parse_expanded_assets_html(&html, &cfg.repo, tag);
+        if assets.is_empty() {
+            return Err(format!("网页兜底未解析到固定标签 [{tag}] 的附件列表"));
+        }
+        logline!(
+            "[check] 网页 Release 兜底成功（固定标签 {}）: 解析到 {} 个附件",
+            tag,
+            assets.len()
+        );
+        return Ok(web_release_json_value(tag, &cfg.repo, assets).dump());
+    }
+
+    let list_url = format!("https://github.com/{}/releases", cfg.repo);
+    let list_html = fetch_web_html(client, &list_url, cfg).await?;
+    let all_tags = parse_tags_from_releases_html(&list_html, &cfg.repo);
+    let candidates: Vec<String> = all_tags
+        .into_iter()
+        .filter(|t| tag_filter.as_ref().map(|re| re.is_match(t)).unwrap_or(true))
+        .collect();
+    if candidates.is_empty() {
+        return Err(format!(
+            "网页 Release 列表无匹配 TAG 规则的标签（规则: {}）",
+            cfg.tag_rule.trim()
+        ));
+    }
+
+    let mut rels: Vec<Value> = Vec::new();
+    for tag in candidates.iter().take(8) {
+        let exp_url = format!(
+            "https://github.com/{}/releases/expanded_assets/{}",
+            cfg.repo,
+            url_path_encode(tag)
+        );
+        match fetch_web_html(client, &exp_url, cfg).await {
+            Ok(html) => {
+                let assets = parse_expanded_assets_html(&html, &cfg.repo, tag);
+                if !assets.is_empty() {
+                    logline!(
+                        "[check] 网页兜底读取标签 [{}]: {} 个附件",
+                        tag,
+                        assets.len()
+                    );
+                    rels.push(web_release_json_value(tag, &cfg.repo, assets));
+                    if rels.len() >= 3 {
+                        break;
+                    }
+                }
+            }
+            Err(e) => logline!("[check] 网页兜底读取标签 [{}] 附件页失败: {e}", tag),
+        }
+    }
+    if rels.is_empty() {
+        return Err("网页兜底所有候选标签均未解析到附件".into());
+    }
+    logline!(
+        "[check] 网页 Release 兜底完成: 匹配标签 {} 个，共取 {} 个 Release（免 GitHub API 配额）",
+        candidates.len(),
+        rels.len()
+    );
+    Ok(Value::Arr(rels).dump())
+}
+
 fn asset_name(a: &Value) -> String {
     a.get("name")
         .and_then(|n| n.as_str())
@@ -601,7 +905,16 @@ pub async fn check(client: &reqwest::Client) -> Value {
 
     let body = match api_fetch(client, &api, &cfg).await {
         Ok((_, body)) => body,
-        Err(e) => return check_error(&cfg, &e),
+        Err(e) => {
+            logline!("[check] GitHub API 获取 Release 失败({e})，自动切换网页 Release 兜底通道...");
+            status::set("checking", 20, "API 受限，正在通过网页通道获取 Release...");
+            match fetch_firmware_web_releases(client, &cfg, &effective, use_latest, &tag_filter).await {
+                Ok(web_body) => web_body,
+                Err(we) => {
+                    return check_error(&cfg, &format!("{e}；网页兜底失败: {we}"));
+                }
+            }
+        }
     };
 
     status::set("checking", 60, "正在解析固件列表...");
@@ -949,6 +1262,15 @@ pub async fn check(client: &reqwest::Client) -> Value {
                 }
             }
             if sha256_hash.is_empty() {
+                if let Some(h) = rel.get("assets").and_then(|a| a.as_arr())
+                    .and_then(|arr| arr.iter().find(|a| asset_name(a) == file_name))
+                    .and_then(digest_from_asset)
+                {
+                    sha256_hash = h;
+                    hash_source = "asset_digest";
+                }
+            }
+            if sha256_hash.is_empty() {
                 if let Some(b) = rel.get("body").and_then(|b| b.as_str()) {
                     if let Some(h) = crate::hash::find_sha256_in_text(b, &file_name) {
                         sha256_hash = h;
@@ -1212,10 +1534,16 @@ pub async fn probe(client: &reqwest::Client, repo: &str, tag: &str) -> Value {
     let body = match api_fetch(client, &api, &cfg).await {
         Ok((_, body)) => body,
         Err(e) => {
-            return Value::Obj(vec![
-                ("ok".into(), Value::Bool(false)),
-                ("error".into(), Value::str(&e)),
-            ])
+            logline!("[probe] GitHub API 获取 Release 失败({e})，自动切换网页 Release 兜底通道...");
+            match fetch_firmware_web_releases(client, &cfg, &effective, use_latest, &tag_filter).await {
+                Ok(web_body) => web_body,
+                Err(we) => {
+                    return Value::Obj(vec![
+                        ("ok".into(), Value::Bool(false)),
+                        ("error".into(), Value::str(&format!("{e}；网页兜底失败: {we}"))),
+                    ]);
+                }
+            }
         }
     };
     let parsed = match parse(&body) {
@@ -1365,6 +1693,52 @@ pub fn human_size(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn firmware_web_fallback_parsers_real_html() {
+        assert_eq!(percent_decode_str("%E8%87%AA%E7%94%A8-26.12.24"), "自用-26.12.24");
+
+        let list_html = r#"<div>
+            <a href="/LianXia233/OpenWRT-CI/releases/tag/%E8%87%AA%E7%94%A8-26.12.24">自用</a>
+            <a href="/LianXia233/OpenWRT-CI/releases/tag/NetWiz-26.12.21">NetWiz</a>
+            <a href="/LianXia233/OpenWRT-CI/releases/tag/MT5700-26.12.21">MT5700</a>
+            <a href="/LianXia233/OpenWRT-CI/releases/tag/FM350-26.12.21">FM350</a>
+            <a href="/LianXia233/OpenWRT-CI/releases/tag/FM350-26.12.21">FM350 dup</a>
+            <a href="/OTHER/x/releases/tag/NOPE">other repo</a>
+        </div>"#;
+        let tags = parse_tags_from_releases_html(list_html, "LianXia233/OpenWRT-CI");
+        assert_eq!(
+            tags,
+            vec!["自用-26.12.24", "NetWiz-26.12.21", "MT5700-26.12.21", "FM350-26.12.21"]
+        );
+        let re = Regex::new("^FM350-").unwrap();
+        let filtered: Vec<&String> = tags.iter().filter(|t| re.is_match(t)).collect();
+        assert_eq!(filtered, vec!["FM350-26.12.21"]);
+
+        // Real GitHub expanded_assets <li> captured from LianXia233/OpenWRT-CI FM350-26.12.21
+        let real_li = r#"<li data-view-component="true" class="Box-row d-flex flex-column flex-md-row"> <div data-view-component="true" class="d-flex flex-justify-start flex-items-center col-12 col-md-6"> <span class="d-flex flex-items-start"> <svg style="height: 1lh;" aria-hidden="true" data-component="Octicon" height="16" viewBox="0 0 16 16" version="1.1" width="16" data-view-component="true" class="octicon octicon-package color-fg-muted mr-2 tmp-mr-2 flex-shrink-0"> <path d="m8.878.392 5.25 3.045c.54.314.872.89.872 1.514v6.098a1.75 1.75 0 0 1-.872 1.514l-5.25 3.045a1.75 1.75 0 0 1-1.756 0l-5.25-3.045A1.75 1.75 0 0 1 1 11.049V4.951c0-.624.332-1.201.872-1.514L7.122.392a1.75 1.75 0 0 1 1.756 0ZM7.875 1.69l-4.63 2.685L8 7.133l4.755-2.758-4.63-2.685a.248.248 0 0 0-.25 0ZM2.5 5.677v5.372c0 .09.047.171.125.216l4.625 2.683V8.432Zm6.25 8.271 4.625-2.683a.25.25 0 0 0 .125-.216V5.677L8.75 8.432Z"></path> </svg> <a href="/LianXia233/OpenWRT-CI/releases/download/FM350-26.12.21/AP3000M-FM350-aarch64-26.12.21-sysupgrade.bin" rel="nofollow" data-turbo="false" class="wb-break-all"> <span class="text-bold">AP3000M-FM350-aarch64-26.12.21-sysupgrade.bin</span> </a> </span> </div> <div style="column-gap: 2px; row-gap: 4px;" data-view-component="true" class="d-flex flex-auto flex-wrap flex-lg-nowrap flex-justify-end flex-items-center col-md-6 ml-4 tmp-ml-4 ml-md-0 tmp-ml-md-0 mt-1 tmp-mt-1 mt-md-0 tmp-mt-md-0 pl-0 tmp-pl-0"> <div style="min-width: 0; max-width: 100%; overflow: hidden;" data-view-component="true" class="d-flex flex-items-center flex-justify-start flex-md-justify-end col-12 flex-lg-1"> <span style="min-width: 0; max-width: 250px" data-view-component="true" class="Truncate text-mono text-small color-fg-muted"> <span data-view-component="true" class="Truncate-text">sha256:923b4312a0ae2037c165765130fc5c69c216b9ab749de32d5114bb7b56d4cbba</span> </span> <span data-view-component="true"> <clipboard-copy id="clipboard-button-sha256:923b4312a0ae2037c165765130fc5c69c216b9ab749de32d5114bb7b56d4cbba" aria-label="Copy to clipboard digest for AP3000M-FM350-aarch64-26.12.21-sysupgrade.bin" type="button" value="sha256:923b4312a0ae2037c165765130fc5c69c216b9ab749de32d5114bb7b56d4cbba" data-view-component="true" class="Button--invisible Button--small Button Button--invisible-noVisuals color-fg-muted flex-shrink-0"> <svg aria-hidden="true" data-component="Octicon" height="16" viewBox="0 0 16 16" version="1.1" width="16" data-view-component="true" class="octicon octicon-copy"> <path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"></path><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"></path> </svg> <svg style="display: none;" aria-hidden="true" data-component="Octicon" height="16" viewBox="0 0 16 16" version="1.1" width="16" data-view-component="true" class="octicon octicon-check color-fg-success"> <path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"></path> </svg> </clipboard-copy> <div aria-live="polite" aria-atomic="true" class="sr-only" data-clipboard-copy-feedback></div> </span> </div> <span style="white-space: nowrap;" data-view-component="true" class="color-fg-muted text-right flex-shrink-0 flex-grow-0 ml-2 tmp-ml-2 ml-sm-3 tmp-ml-sm-3">74 MB</span> <span style="white-space: nowrap;" data-view-component="true" class="color-fg-muted text-right flex-shrink-0 flex-grow-0 ml-2 tmp-ml-2 ml-sm-3 tmp-ml-sm-3"><relative-time datetime="2026-12-21T01:21:59Z" class="no-wrap" prefix="">2026-12-21T01:21:59Z</relative-time></span> </div></li>"#;
+        let extra_li = r#"<li class="Box-row"><a href="/LianXia233/OpenWRT-CI/releases/download/FM350-26.12.21/AP3000M-FM350-aarch64-26.12.21-sysupgrade.bin.sha256">sha</a><span>88</span></li>"#;
+        let page = format!("<ul>{real_li}{extra_li}</ul>");
+        let assets = parse_expanded_assets_html(&page, "LianXia233/OpenWRT-CI", "FM350-26.12.21");
+        assert_eq!(assets.len(), 2);
+        assert_eq!(asset_name(&assets[0]), "AP3000M-FM350-aarch64-26.12.21-sysupgrade.bin");
+        assert_eq!(asset_size(&assets[0]), 74 * 1024 * 1024);
+        assert_eq!(size_ok(&assets[0], 15 * 1024 * 1024), true);
+        assert_eq!(
+            digest_from_asset(&assets[0]).as_deref(),
+            Some("923b4312a0ae2037c165765130fc5c69c216b9ab749de32d5114bb7b56d4cbba")
+        );
+        assert_eq!(
+            assets[0].get("browser_download_url").and_then(|u| u.as_str()),
+            Some("https://github.com/LianXia233/OpenWRT-CI/releases/download/FM350-26.12.21/AP3000M-FM350-aarch64-26.12.21-sysupgrade.bin")
+        );
+        // 未知大小（只有 88 字节文本或非大小格式）不会误判：size 缺失时 size_ok 放行
+        let no_size_li = r#"<li><a href="/LianXia233/OpenWRT-CI/releases/download/FM350-26.12.21/test.bin">x</a></li>"#;
+        let a2 = parse_expanded_assets_html(no_size_li, "LianXia233/OpenWRT-CI", "FM350-26.12.21");
+        assert_eq!(a2.len(), 1);
+        assert_eq!(size_ok(&a2[0], 15 * 1024 * 1024), true);
+    }
+
     use super::*;
 
     fn v(s: &str) -> crate::version::Version {

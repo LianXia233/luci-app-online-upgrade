@@ -2,6 +2,15 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.7.5] - 2026-12-25
+
+### Added
+- **固件更新加入免 API 配额的 Release 网页兜底**：当 GitHub REST API（`api.github.com`）因匿名配额 403 限速或请求失败导致固件“检查更新”与“文件选择（probe）”失败时，自动切换 `github.com` 网页通道：
+  - `latest` / `latest@<正则>`（含独立 TAG 规则如 `^FM350-`）读取 `/releases` 列表页按序解析全部标签（支持中文标签 percent 解码），严格按用户的 TAG 规则筛选（不会误用其他型号标签，例如最新一条是 `自用-` 时仍能正确筛出 `FM350-`），再读取各候选标签的 `expanded_assets` 附件页，最多取前 3 个有附件的 Release 无缝进入原有型号/架构/规则/版本号判定与多候选回退逻辑。
+  - 固定标签模式直接读取该标签的 `expanded_assets` 并输出与 API 同构的单对象 JSON。
+- **支持 GitHub 官方资产 SHA256 摘要（`digest`）**：API 与网页兜底解析出的资产 `digest`（`sha256:...`）均会作为校验依据（来源标识 `asset_digest`），同时保留并优先使用 `SHA256SUMS` 等校验单文件。
+
+
 ## [2.7.4] - 2026-12-25
 
 ### Fixed

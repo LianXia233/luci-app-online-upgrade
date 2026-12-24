@@ -494,7 +494,10 @@
 	};
 	var HASH_SOURCE_TEXT = {
 		expected_sha256: '配置中的自定义校验值',
+		config: '配置中的自定义校验值',
 		release_asset: 'Release 校验清单',
+		checksum_asset: 'Release 校验清单',
+		asset_digest: 'GitHub 官方摘要（SHA256）',
 		release_body: 'Release 说明正文',
 		none: '未提供校验依据'
 	};
