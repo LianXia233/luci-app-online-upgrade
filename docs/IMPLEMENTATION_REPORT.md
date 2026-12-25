@@ -5,7 +5,7 @@
 > 版本：`2.5.6` → `2.6.0` → `2.6.1` → `2.6.2` → `2.6.3`（第十四节为补丁记录）。
 > 验证：构建 / 单测 / 静态校验 + **官方 OpenWrt 25.12.0 QEMU 真实虚拟机 8 轮**（见第十节）。
 >
-> **说明**：本文是 v2.6 改造期的历史实施记录，文中版本号与测试数字为当时真实快照，不代表当前插件版本。当前版本与最新变更见 [README](README.md) 与 [CHANGELOG](CHANGELOG.md)。
+> **说明**：本文是 v2.6 改造期的历史实施记录，文中版本号与测试数字为当时真实快照，不代表当前插件版本。当前版本与最新变更见 [README](../README.md) 与 [CHANGELOG](../CHANGELOG.md)。
 
 ---
 
@@ -73,7 +73,7 @@
 - `cache::Envelope` 显式记录 `stale` / `from_cache` / `last_success_at`，缓存绝不冒充实时数据。
 - GitHub Actions **严格区分 `status` 与 `conclusion`**：仅 `status=completed` 才依据 conclusion 判定；`queued` / `requested` / `waiting` / `pending` / `in_progress` 一律显示进行中并附「尚未产生最终结论」。
 
-详见 [docs/STATE_MODELS.md](docs/STATE_MODELS.md)。
+详见 [docs/STATE_MODELS.md](STATE_MODELS.md)。
 
 ---
 
@@ -93,7 +93,7 @@
 
 单测保证：构建失败不覆盖 Release、无 Release 不覆盖 Artifact、API 失败不显示编译失败、诊断层不修改模型。
 
-**真实 VM 实测补充**：在 OpenWrt 25.12.0 QEMU 中真实触发匿名限流后，`get_diagnostics` 返回 `summary=已经找到固件文件，但与当前设备明确不兼容，已禁止自动刷写`、`can_upgrade=false`、`blocking_reasons=架构冲突：固件声明 [aarch64]，本机为 [x86-64-x86-64]`；同时 `actions` 章节输出「仍在 正在编译；不据此判定整个仓库构建失败」、`network` 章节输出「正常（HTTP 200，370 ms）」。四种状态同时成立且互不覆盖，见 [docs/TEST_REPORT.md](docs/TEST_REPORT.md) 第 5.5 节。
+**真实 VM 实测补充**：在 OpenWrt 25.12.0 QEMU 中真实触发匿名限流后，`get_diagnostics` 返回 `summary=已经找到固件文件，但与当前设备明确不兼容，已禁止自动刷写`、`can_upgrade=false`、`blocking_reasons=架构冲突：固件声明 [aarch64]，本机为 [x86-64-x86-64]`；同时 `actions` 章节输出「仍在 正在编译；不据此判定整个仓库构建失败」、`network` 章节输出「正常（HTTP 200，370 ms）」。四种状态同时成立且互不覆盖，见 [docs/TEST_REPORT.md](TEST_REPORT.md) 第 5.5 节。
 
 ---
 
@@ -158,7 +158,7 @@
 - **旧流程**：`check` / `download` / `upgrade` 与刷写安全标准未改；新增只读/刷新命令不写全局 `status.json`、不占用升级操作锁。
 - **版本戳**：`Makefile` / `Cargo.toml` / `Cargo.lock` / `app.js?v=` / `style.css?v=` 在 v2.6.0 阶段统一 `2.6.0`，v2.6.1 补丁同步升至 `2.6.1`。
 
-详见 [docs/RPC_AND_CONFIG.md](docs/RPC_AND_CONFIG.md)。
+详见 [docs/RPC_AND_CONFIG.md](RPC_AND_CONFIG.md)。
 
 ---
 
@@ -190,9 +190,9 @@
 | 本机验证 | `sysupgrade -T` `rc=1`（`Image check failed.`）、`fwtool -i` `rc=1`（`unable to extract trailer header`） |
 | 安全 | 全程**未执行真实刷写**，仅只读验证 |
 
-> 完整证据表、分步执行记录、镜像注入方法（无 KVM / 无 loop 设备下的 `mkfs.ext4 -d` + `dd` 方案）、4 项 VM 缺陷修复与已知限制见 [docs/TEST_REPORT.md](docs/TEST_REPORT.md) 第 5、6、8 节。
+> 完整证据表、分步执行记录、镜像注入方法（无 KVM / 无 loop 设备下的 `mkfs.ext4 -d` + `dd` 方案）、4 项 VM 缺陷修复与已知限制见 [docs/TEST_REPORT.md](TEST_REPORT.md) 第 5、6、8 节。
 
-完整矩阵与证据见 [docs/TEST_REPORT.md](docs/TEST_REPORT.md)；错误码与排查步骤见 [docs/ERROR_DIAGNOSTICS.md](docs/ERROR_DIAGNOSTICS.md)。
+完整矩阵与证据见 [docs/TEST_REPORT.md](TEST_REPORT.md)；错误码与排查步骤见 [docs/ERROR_DIAGNOSTICS.md](ERROR_DIAGNOSTICS.md)。
 
 ---
 
@@ -318,7 +318,7 @@ qemu-system-x86_64 -m 512 -smp 1 -no-reboot -display none -monitor none \
 | 修复 2 | `app.js` 把 `-32002` 转成可操作中文指引（重新登录 / 重启 rpcd / 确认已装最新版），并在四套面板内渲染明确的「无法读取」文字状态，不再留空白卡片 |
 | 修复 3 | 顺手修 `states-hint` 用 `textContent` 写入却先 `esc()` 导致的 HTML 实体明文显示 |
 | 版本 | `2.5.6 → 2.6.0 → 2.6.1`；五处版本戳同步，**`app.js?v=` 必须变化**，否则浏览器仍执行缓存旧脚本 |
-| 排障 | 见 [docs/ERROR_DIAGNOSTICS.md](docs/ERROR_DIAGNOSTICS.md) 第 7.1 节 |
+| 排障 | 见 [docs/ERROR_DIAGNOSTICS.md](ERROR_DIAGNOSTICS.md) 第 7.1 节 |
 | **v2.6.2 追加修复** | v2.6.1 的 `rpcd restart` 在部分设备 `stop` 成功但 `start` 失败，rpcd 停在停止状态，LuCI 登录报「密码错误」。改为 `reload` + `running` 兜底 + `start`，错误写 `/tmp/online-upgrade-postinst.log`；对应缺陷 #18 |
 | **v2.6.3 追加修复** | 插件自更新永久卡「安装中」：包管理器调用无超时 + 残留活跃状态无存活校验。新增 `run_cmd_timeout()`（安装 300s / 查询 20s / 探测 5s）与 `get_plugin_status` 存活收敛；对应缺陷 #19 |
 

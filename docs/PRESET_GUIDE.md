@@ -1,8 +1,7 @@
 # 固件云编译预设配置向导（Firmware Builder Preset Guide）
 
-> 适用版本：**luci-app-online-upgrade 2.6.11**
-> PDF 版：[PRESET_GUIDE.pdf](PRESET_GUIDE.pdf)（排版版，便于直接分发；**该 PDF 为 2.6.7 时期的历史快照，未包含 `tag_rule` 独立选项，最新配置请以本 Markdown 为准**）
-> 本文是编译期集成指南，不是 LuCI 界面里的独立向导。目标是把仓库地址、固件匹配规则等预设写进固件，刷入后打开页面即可直接「检查更新」。
+> 适用版本：**luci-app-online-upgrade 2.7.x 及以上**
+> 目标：在固件编译时预置仓库地址与固件匹配规则，刷入后打开插件页面即可直接「检查更新」。所有最新配置字段以本 Markdown 为准。
 
 ---
 
@@ -241,6 +240,6 @@ ls /etc/uci-defaults/99-default-online-upgrade 2>/dev/null   # 已执行则不�
 
 ## 9. 与界面/文档的关系
 
-- 本文件是 README「使用向导 → 步骤五」的独立版，内容与 2.6.11 代码一致。
+- 本文件是 README「云编译固件预置」章节的完整版说明。
 - 界面行为、任务清理规则见 README「使用向导」与 FAQ。
 - 字段默认值以 `/etc/config/online-upgrade` 与 `luci.online-upgrade` 的 `set_config` 校验范围为准。

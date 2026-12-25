@@ -6,6 +6,12 @@ permissions:
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'LICENSE'
+      - 'docs/**'
+      - 'screenshot.png'
   workflow_dispatch:
 
 # 同一分支的新提交会取消仍在运行的旧构建，避免重复占用 runner。
