@@ -998,18 +998,22 @@
 			if (cd) cd.textContent = Math.max(seconds, 0);
 		}, 1000);
 
-		// 轮询直到路由器重新响应（LAN IP 可能变化，因此同时尝试主机名与常见网关地址）
-		var targets = [location.origin, 'http://immortalwrt.lan', 'http://192.168.1.1'];
-		var t = 0;
+		// 只探测当前浏览器正在使用的同源管理地址（保留域名 / 端口映射 / 非默认网段等访问方式），
+		// 绝不跳转默认 mDNS 主机名或硬编码网关 IP 等外部地址；
+		// 且必须收到正常 HTTP 响应（非 502/503 等网关未就绪状态）才直接刷新当前页面。
 		var ping = setInterval(function () {
-			fetch(targets[t % targets.length] + '/cgi-bin/luci/', {
-				method: 'HEAD', cache: 'no-store',
-				signal: (function () { var c = new AbortController(); setTimeout(function () { c.abort(); }, 3000); return c.signal; })()
-			}).then(function () {
+			var c = new AbortController();
+			var to = setTimeout(function () { try { c.abort(); } catch (e) {} }, 3000);
+			fetch(location.origin + '/cgi-bin/luci/', {
+				method: 'HEAD', cache: 'no-store', signal: c.signal
+			}).then(function (r) {
+				clearTimeout(to);
+				if (!r || !r.ok) return; // 反向代理 502/503 或 uhttpd 尚未就绪：继续等待
 				clearInterval(ping);
 				clearInterval(timer);
-				location.href = targets[t % targets.length] + '/cgi-bin/luci/admin/system/online_upgrade';
-			}).catch(function () { t++; });
+				// 直接刷新浏览器当前页面（带防缓存戳，避开旧 LuCI HTML 缓存）
+				hardRefreshPage();
+			}).catch(function () { clearTimeout(to); });
 		}, 3000);
 	}
 
