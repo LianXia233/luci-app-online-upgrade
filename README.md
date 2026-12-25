@@ -1,21 +1,22 @@
 <div align="center">
-
-# luci-app-online-upgrade
-
-**面向 ImmortalWrt / OpenWrt 的在线固件检测与一键升级插件**
-
-[![Release](https://img.shields.io/github/v/release/LianXia233/luci-app-online-upgrade?label=Release&color=2563eb)](https://github.com/LianXia233/luci-app-online-upgrade/releases)
-[![License](https://img.shields.io/badge/License-GPL--2.0-16a34a.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/OpenWrt%20%2F%20ImmortalWrt-25.x%2B-38bdf8.svg)](https://immortalwrt.org/)
-[![Backend](https://img.shields.io/badge/Backend-Rust%20%2B%20Tokio-f59e0b.svg)](rust/)
-[![Arch](https://img.shields.io/badge/Arch-aarch64%20%7C%20x86__64-6366f1.svg)](#-安装与部署)
-
-原生 JS 动态 SVG 界面 · Rust 分段并发下载 · 固件兼容性五层校验 · 插件独立自更新
-
-<img src="screenshot.png" alt="luci-app-online-upgrade 界面预览" width="860">
-
-**[快速安装](#-安装与部署)** · **[使用指南](#-快速上手)** · **[常用配置](#-常用配置)** · **[云编译预置](#-云编译固件预置)** · **[进阶文档](#-进阶文档)**
-
+  <h1>luci-app-online-upgrade</h1>
+  <p><b>面向 ImmortalWrt / OpenWrt 的在线固件检测与一键升级插件</b></p>
+  <p>
+    <a href="https://github.com/LianXia233/luci-app-online-upgrade/releases"><img src="https://img.shields.io/github/v/release/LianXia233/luci-app-online-upgrade?label=Release&color=2563eb" alt="Release"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-16a34a.svg" alt="License"></a>
+    <a href="https://immortalwrt.org/"><img src="https://img.shields.io/badge/OpenWrt%20%2F%20ImmortalWrt-25.x%2B-38bdf8.svg" alt="Platform"></a>
+    <a href="rust/"><img src="https://img.shields.io/badge/Backend-Rust%20%2B%20Tokio-f59e0b.svg" alt="Backend"></a>
+    <img src="https://img.shields.io/badge/Arch-aarch64%20%7C%20x86__64-6366f1.svg" alt="Arch">
+  </p>
+  <p>原生 JS 动态 SVG 界面 · Rust 分段并发下载 · 固件兼容性五层校验 · 插件独立自更新</p>
+  <p><img src="screenshot.png" alt="luci-app-online-upgrade 界面预览" width="860" style="border-radius:10px"></p>
+  <p>
+    <a href="#-安装与部署"><b>快速安装</b></a> ·
+    <a href="#-快速上手"><b>使用指南</b></a> ·
+    <a href="#-常用配置"><b>常用配置</b></a> ·
+    <a href="#-云编译固件预置"><b>云编译预置</b></a> ·
+    <a href="#-进阶文档"><b>进阶文档</b></a>
+  </p>
 </div>
 
 ## ✨ 功能亮点
@@ -65,9 +66,9 @@ make package/luci-app-online-upgrade/compile V=s
 ## 🚀 快速上手
 
 1. **填写固件仓库**：粘贴仓库地址（如 `owner/repo` 或完整 GitHub URL）并点击「识别」。
-   - `Release 标签追踪策略` 保持 `latest` 时，可用独立的 `TAG 规则`（如 `^FM350-` 或 `^自用-`）只追踪特定编译通道。
+    - `Release 标签追踪策略` 保持 `latest` 时，可用独立的 `TAG 规则`（如 `^FM350-` 或 `^自用-`）只追踪特定编译通道。
 2. **生成固件匹配规则**：点击「获取固件列表」，选中本机固件并点击「使用此文件 → 生成规则」。插件会自动生成**版本无关**的正则（日期段通配），以后出新版固件不用重配。
-   - 默认过滤小于 **15 MB** 的附件（自动剔除 `.sha256`、`.txt` 清单等非固件文件）。
+    - 默认过滤小于 **15 MB** 的附件（自动剔除 `.sha256`、`.txt` 清单等非固件文件）。
 3. **选择下载加速**：选择实测可用的加速代理或「直连 GitHub」，高级项（并发数、分块大小、慢速阈值等）保持默认即可。
 4. **检查与升级**：
    - **检查更新**：查看目标版本、资产大小、SHA256 来源与兼容性结论。
