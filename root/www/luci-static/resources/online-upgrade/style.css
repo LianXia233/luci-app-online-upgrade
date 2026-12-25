@@ -4911,7 +4911,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible, .ou-filter-chip:fo
 @keyframes ouLaneFlow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -32px; } }
 @keyframes ouIconBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2.2px); } }
 @keyframes ouIconBobUp { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.2px); } }
-@keyframes ouCloudArrow { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2px); } }
 @keyframes ouWaveBeat { 0%, 100% { transform: scaleY(0.78); } 50% { transform: scaleY(1.08); } }
 @keyframes ouBoltPulse { 0%, 100% { opacity: 0.78; transform: scale(0.96); } 50% { opacity: 1; transform: scale(1.06); } }
 @keyframes ouHaloBreathe { 0%, 100% { opacity: 0.38; } 50% { opacity: 0.9; } }
@@ -4934,7 +4933,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible, .ou-filter-chip:fo
 .ou-hero-svg.mode-done .ou-lane-flow { opacity: 0.85; animation-duration: 2.4s; }
 .ou-hero-svg.mode-error .ou-lane-flow { opacity: 0.5; animation-duration: 3.2s; }
 .ou-source-halo { animation: ouHaloBreathe 2.6s ease-in-out infinite; }
-.ou-cloud-arrow { animation: ouCloudArrow 1.5s ease-in-out infinite; }
 .ou-router-led { animation: ouLedBlink 1.3s ease-in-out infinite; }
 .ou-hero-arc { transition: stroke-dashoffset 0.4s ease; }
 .ou-hero-packet { pointer-events: none; }
@@ -5240,7 +5238,7 @@ button:hover [data-ou-icon="download"] .ou-p-bob { animation-duration: 0.75s; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.ou-lane-flow, .ou-source-halo, .ou-cloud-arrow, .ou-router-led,
+	.ou-lane-flow, .ou-source-halo, .ou-release-badge, .ou-router-led,
 	.ou-p-bob, .ou-p-bob-up, .ou-p-hand, .ou-p-rotor, .ou-p-wave, .ou-p-bolt,
 	.ou-ring-orbit, .ou-seg-wave, .ou-seg-active, .ou-spark-halo,
 	.ou-container .ou-dot.ok, button:hover [data-ou-icon="refresh"] .ou-p-rotor, button:disabled [data-ou-icon="refresh"] .ou-p-rotor {
@@ -5289,7 +5287,8 @@ button:hover [data-ou-icon="download"] .ou-p-bob { animation-duration: 0.75s; }
 /* 4.1 重绘后的拓扑画布比例 440x124：桌面与移动端均接近满幅显示，不再缩成窄条 */
 .ou-hero-svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .ou-hero-svg .ou-hero-node-lbl { font-size: 12.5px; font-weight: 600; fill: #334155; }
-.ou-hero-svg .ou-hero-speed-text { font-size: 12.5px; font-weight: 700; fill: #0284c7; }
+/* 速度文字补上 Windows 自带等宽字体：旧字体栈在中文系统会回退成宋体 */
+.ou-hero-svg .ou-hero-speed-text { font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 700; fill: #0284c7; }
 .ou-hero-svg .ou-hero-state-text { font-size: 12px; font-weight: 600; fill: #475569; }
 .ou-hero-svg .ou-lane-flow {
 	stroke-dasharray: 6 10 !important;
@@ -5308,8 +5307,10 @@ button:hover [data-ou-icon="download"] .ou-p-bob { animation-duration: 0.75s; }
 .ou-hero-svg .ou-signal-waves {
 	animation: ouSignalBreathe 2.4s ease-in-out infinite;
 }
-.ou-hero-svg .ou-cloud-arrow {
-	animation: ouCloudArrowFloat 2.2s ease-in-out infinite;
+.ou-hero-svg .ou-release-badge {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: ouReleaseBadgePulse 2.6s ease-in-out infinite;
 }
 .ou-hero-svg .ou-source-halo {
 	animation: ouHaloPulse 3.2s ease-in-out infinite;
@@ -5317,7 +5318,7 @@ button:hover [data-ou-icon="download"] .ou-p-bob { animation-duration: 0.75s; }
 @keyframes ouLaneFlow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -32px; } }
 @keyframes ouHeroOrbitSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes ouSignalBreathe { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
-@keyframes ouCloudArrowFloat { 0%, 100% { transform: translateY(-0.8px); } 50% { transform: translateY(1.2px); } }
+@keyframes ouReleaseBadgePulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.09); } }
 @keyframes ouHaloPulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 
 .ou-container .ou-hero-visual,
@@ -5360,7 +5361,7 @@ button:hover [data-ou-icon="download"] .ou-p-bob { animation-duration: 0.75s; }
 @media (prefers-reduced-motion: reduce) {
 	.ou-hero-svg .ou-hero-orbit,
 	.ou-hero-svg .ou-signal-waves,
-	.ou-hero-svg .ou-cloud-arrow,
+	.ou-hero-svg .ou-release-badge,
 	.ou-hero-svg .ou-source-halo,
 	.ou-hero-svg .ou-lane-flow { animation: none !important; }
 }

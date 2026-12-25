@@ -14,7 +14,7 @@ function ou_mix32(h, v) {
 	return h;
 };
 
-let ou_ver_fallback = '2.7.6-r1';
+let ou_ver_fallback = '2.7.7-r1';
 let ou_ver_raw = fs.readfile('/usr/share/online-upgrade/version');
 let ou_ver_txt = ou_ver_raw ? trim(ou_ver_raw) : '';
 if (!ou_ver_txt) ou_ver_txt = ou_ver_fallback;
@@ -48,7 +48,7 @@ let ou_asset_stamp = ou_ver_txt + '-' + ou_hexstr;
 <!-- luci-app-online-upgrade v2 —— 现代纯白视觉风格 -->
 <link rel="stylesheet" href="{{ resource }}/online-upgrade/style.css?v={{ ou_asset_stamp }}">
 
-<div class="cbi-map ou-container" data-pkg-version="2.7.6" data-asset-stamp="{{ ou_asset_stamp }}">
+<div class="cbi-map ou-container" data-pkg-version="2.7.7" data-asset-stamp="{{ ou_asset_stamp }}">
 	<div class="ou-cache-banner" id="ou-cache-banner" style="display:none" role="status"><span class="ou-cache-banner-icon ou-icon-slot" data-ou-icon="refresh" aria-hidden="true"></span><span class="ou-cache-banner-text" id="ou-cache-banner-text">插件文件已更新，当前页面仍在使用旧资源。</span><button type="button" class="btn ou-btn ou-btn-primary" id="btn-cache-reload"><span class="btn-label">加载新版界面</span></button><button type="button" class="btn ou-btn ou-btn-default" id="btn-cache-dismiss"><span class="btn-label">稍后</span></button></div>
 	<!-- 顶部主视觉横幅：定制矢量插画 -->
 	<div class="ou-hero-card" id="ou-hero-card">

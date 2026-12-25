@@ -2,6 +2,16 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [2.7.7] - 2026-12-25
+
+### Changed
+- **主视觉拓扑的源站节点重绘为 GitHub Release**：页面顶部动态拓扑左侧的“远端源”云下载图标改为 GitHub 标识（Octocat，GitHub, Inc. 的商标，仅用于标示更新源）加 Release 标签角标，并补上与路由器端对称的旋转轨道环；节点标签改为 `GitHub Release`，角标带缓慢脉动动效。多连接车道、数据包、路由器进度环以及待机 / 传输 / 暂停 / 完成 / 异常 / 刷写各状态的表现不变，轮询刷新仍复用同一个 SVG 节点。
+- 移除已没有对应节点的 `.ou-cloud-arrow` 旧动画规则，角标动效改由 `.ou-release-badge` 承担；系统开启“减少动态效果”时与其它动效一并关闭。
+
+### Fixed
+- **主视觉速度文字在中文 Windows 下回退成宋体等宽**：`.ou-hero-speed-text` 的字体栈补充 Cascadia Mono / SF Mono / Consolas，不再落到系统默认宋体。
+
+
 ## [2.7.6] - 2026-12-25
 
 ### Fixed
